@@ -1,0 +1,313 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-kit-id="burin">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Burin — 核心写在 Racket 里的跨平台编辑器</title>
+    <meta name="description" content="Burin 是跨平台、可扩展的文本编辑器：编辑核心用 Racket 写，在各平台原样运行，扩展也用 Racket 写。">
+    <link rel="canonical" href="https://burin.jrtx.site/">
+    <meta name="theme-color" content="#D97757">
+    <meta property="og:type" content="website">
+    <meta property="og:site_name" content="Burin">
+    <meta property="og:title" content="Burin — 核心写在 Racket 里的跨平台编辑器">
+    <meta property="og:description" content="Burin 是跨平台、可扩展的文本编辑器：编辑核心用 Racket 写，在各平台原样运行，扩展也用 Racket 写。">
+    <meta property="og:url" content="https://burin.jrtx.site/">
+    <meta name="twitter:card" content="summary">
+
+    <!-- Theme pre-paint: apply before the stylesheet paints, no flash. -->
+    <script>
+        (function () {
+            var t;
+            try { t = localStorage.getItem('burin-theme'); } catch (e) { }
+            if (t !== 'dark' && t !== 'light') {
+                t = window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+            }
+            document.documentElement.dataset.theme = t;
+        })();
+    </script>
+
+    <link rel="icon" href="favicon.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="family.css">
+    <link rel="stylesheet" href="site.css">
+    <link rel="preload" href="fonts/newsreader-latin-var.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="preload" href="fonts/inter-latin-var.woff2" as="font" type="font/woff2" crossorigin>
+    <script src="family.js" defer></script>
+</head>
+
+<body>
+    <header class="kit-nav">
+        <div class="kit-container kit-nav-inner">
+            <a class="kit-brand" href="/">
+                <svg class="kit-brand-mark" viewBox="0 0 24 24" fill="var(--kit-accent)"><rect width="24" height="24" rx="6" /></svg>
+                <span data-i18n="nav.brand">Burin</span>
+            </a>
+            <nav class="kit-nav-links">
+                <a href="#why" data-i18n="nav.why">为什么</a>
+                <a href="#how" data-i18n="nav.how">工作方式</a>
+                <a href="#status" data-i18n="nav.status">现状</a>
+                <a href="#start" data-i18n="nav.start">开始</a>
+                <a href="https://github.com/turlamai-labs/burin" data-i18n="nav.github">GitHub</a>
+            </nav>
+            <div class="kit-nav-actions">
+                <div class="kit-lang">
+                    <button class="kit-lang-btn" type="button" aria-haspopup="true" aria-expanded="false">
+                        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="8" r="6.2" /><path d="M1.8 8h12.4M8 1.8c-4.6 4-4.6 8.4 0 12.4 4.6-4 4.6-8.4 0-12.4z" /></svg>
+                        <span class="kit-lang-current">简体中文</span>
+                    </button>
+                    <ul class="kit-lang-menu">
+                        <li><button type="button" data-kit-lang="zh">简体中文</button></li>
+                        <li><button type="button" data-kit-lang="en">English</button></li>
+                    </ul>
+                </div>
+                <button class="kit-icon-btn kit-theme-toggle" type="button" aria-pressed="false" aria-label="Theme">
+                    <svg class="kit-icon-sun" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="10" cy="10" r="4" /><path d="M10 1.5v2M10 16.5v2M1.5 10h2M16.5 10h2M4 4l1.4 1.4M14.6 14.6L16 16M16 4l-1.4 1.4M5.4 14.6L4 16" /></svg>
+                    <svg class="kit-icon-moon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M16.5 12.2A7 7 0 0 1 7.8 3.5a7 7 0 1 0 8.7 8.7z" /></svg>
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <style>
+        html[data-theme="light"] .kit-icon-moon { display: none; }
+        html[data-theme="dark"] .kit-icon-sun { display: none; }
+    </style>
+
+    <main>
+        <section class="kit-hero">
+            <div class="kit-container">
+                <span class="kit-eyebrow" data-i18n="hero.eyebrow">跨平台 · Racket 核心 · Racket 扩展</span>
+                <h1><span data-i18n="hero.h1">核心写在 Racket 里的跨平台可扩展编辑器。</span></h1>
+                <p class="kit-lead" data-i18n="hero.lead">Burin 借鉴 Emacs 和 Vim，但不背它们的历史包袱：编辑核心用 Racket 写，在每个平台上原样运行，页面只渲染 Racket 返回的内容，扩展也用 Racket 写。</p>
+                <div class="kit-btn-row">
+                    <a class="kit-btn kit-btn--primary" href="https://github.com/turlamai-labs/burin"><span data-i18n="hero.cta">查看 GitHub</span></a>
+                    <a class="kit-btn kit-btn--secondary" href="#start" data-i18n="hero.cta2">如何开始</a>
+                </div>
+                <p class="kit-hero-meta"><span class="kit-badge" data-i18n="hero.badge">技术验证 · 目前只有延迟测量</span></p>
+            </div>
+        </section>
+
+        <section class="kit-section" id="why">
+            <div class="kit-container">
+                <span class="kit-kicker" data-i18n="why.kicker">为什么</span>
+                <h2 class="kit-h2" data-i18n="why.title">从真实任务出发。</h2>
+                <p class="kit-lead" data-i18n="why.lead">决定是否尝试之前，需要知道的几件事。</p>
+                <div class="kit-grid kit-grid--2" style="margin-top: 44px;">
+            <div class="kit-card">
+                <h3 data-i18n="why.c1.title">一个核心，多平台</h3>
+                <p data-i18n="why.c1.body">编辑逻辑住在 Racket 里，不按平台各写一份。</p>
+            </div>            <div class="kit-card">
+                <h3 data-i18n="why.c2.title">页面只做渲染</h3>
+                <p data-i18n="why.c2.body">界面只呈现 Racket 返回的内容，不在前端另写一套编辑规则。</p>
+            </div>            <div class="kit-card">
+                <h3 data-i18n="why.c3.title">Racket 扩展</h3>
+                <p data-i18n="why.c3.body">扩展与核心用同一种语言编写。</p>
+            </div>            <div class="kit-card">
+                <h3 data-i18n="why.c4.title">先量再定</h3>
+                <p data-i18n="why.c4.body">先回答一个问题：按键能否足够快地往返 WebView、Racket、WebView，让打字感觉即时。</p>
+            </div>
+                </div>
+            </div>
+        </section>
+
+        <section class="kit-section kit-section--alt" id="how">
+            <div class="kit-container">
+                <span class="kit-kicker" data-i18n="how.kicker">工作方式</span>
+                <h2 class="kit-h2" data-i18n="how.title">命令行就是同一个产品。</h2>
+                <p class="kit-lead" data-i18n="how.lead">下面是仓库里现在就能运行的命令。</p>
+                <div class="terminal">
+                    <div class="terminal-bar"><i></i><i></i><i></i><span>sh</span></div>
+<pre><code><span class="prompt">$ </span>    racket main.rkt                        # open the window and type manually
+<span class="prompt">$ </span>    BURIN_BENCH_AUTO=1 racket main.rkt     # scripted benchmark, prints p50/p95/p99
+<span class="prompt">$ </span>    BURIN_TRANSPORT=http racket main.rkt   # same page over the HTTP adapter
+</code></pre>
+                </div>
+            </div>
+        </section>
+
+        <section class="kit-section" id="status">
+            <div class="kit-container">
+                <span class="kit-kicker" data-i18n="status.kicker">现状</span>
+                <h2 class="kit-h2" data-i18n="status.title">测量结果</h2>
+                <div class="kit-grid kit-grid--2" style="margin-top: 44px;">
+                    <div class="kit-card">
+                        <h3 data-i18n="status.done.title">Windows x64 已测</h3>
+                        <p data-i18n="status.done.body">Racket 9.3、Glaze 0.20、WebView2，200 次连续采样：原生桥接请求到响应 p50 20.8 ms、p95 22.0 ms、p99 26.3 ms；HTTP 适配器约 4.5 ms。</p>
+                    </div>
+                    <div class="kit-card">
+                        <h3 data-i18n="status.next.title">结论与下一步</h3>
+                        <p data-i18n="status.next.body">预算是 p99 低于 10 ms。原生桥接较慢是因为 Windows 宿主消息循环每轮休眠 10 ms，架构确认前要改成事件驱动。macOS 和 Linux 尚未测量。</p>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <section class="kit-section kit-section--alt" id="start">
+            <div class="kit-container">
+                <span class="kit-kicker" data-i18n="start.kicker">开始</span>
+                <h2 class="kit-h2" data-i18n="start.title">三步上手。</h2>
+                <p class="kit-lead" data-i18n="start.note">还没有发布版本，目前从源码运行。</p>
+                <div class="kit-steps" style="margin-top: 44px;">
+                <div class="kit-step">
+                    <h3 data-i18n="start.s1.title">安装 Racket 与 Glaze</h3>
+                    <p data-i18n="start.s1.body">需要 Racket 9.0 或更新版本，以及 Glaze 包和它要求的平台 WebView 运行时。</p>
+                </div>                <div class="kit-step">
+                    <h3 data-i18n="start.s2.title">打开窗口手动输入</h3>
+                    <p data-i18n="start.s2.body">racket main.rkt 打开窗口，直接打字感受延迟。</p>
+                </div>                <div class="kit-step">
+                    <h3 data-i18n="start.s3.title">跑脚本化基准</h3>
+                    <p data-i18n="start.s3.body">BURIN_BENCH_AUTO=1 racket main.rkt 输出 p50/p95/p99，BURIN_BENCH_OUT 另存为 JSON。</p>
+                </div>
+                </div>
+            </div>
+        </section>
+    </main>
+
+    <footer class="kit-footer">
+        <div class="kit-container">
+            <div class="kit-footer-grid">
+                <div>
+                    <a class="kit-brand" href="/">
+                        <svg class="kit-brand-mark" viewBox="0 0 24 24" fill="var(--kit-accent)"><rect width="24" height="24" rx="6" /></svg>
+                        <span data-i18n="nav.brand">Burin</span>
+                    </a>
+                    <p class="kit-footer-tagline" data-i18n="footer.tagline">核心写在 Racket 里的可扩展编辑器。</p>
+                </div>
+                <div>
+                    <h4 data-i18n="footer.product">产品</h4>
+                    <ul>
+                        <li><a href="#why" data-i18n="nav.why">为什么</a></li>
+                        <li><a href="#how" data-i18n="nav.how">工作方式</a></li>
+                        <li><a href="https://github.com/turlamai-labs/burin/releases" data-i18n="footer.releases">版本发布</a></li>
+                    </ul>
+                </div>
+                <div>
+                    <h4 data-i18n="footer.family">家族</h4>
+                    <ul>
+                        <li><a href="https://jrtx.site/" data-i18n="footer.portal">全部产品</a></li>
+                        <li><a href="https://rivet.jrtx.site/">Rivet</a></li>
+                        <li><a href="https://glaze.jrtx.site/">Glaze</a></li>
+                    </ul>
+                </div>
+                <div>
+                    <h4 data-i18n="footer.legal">条款</h4>
+                    <ul>
+                        <li><a href="https://github.com/turlamai-labs/burin/blob/main/LICENSE" data-i18n="footer.license">许可协议</a></li>
+                        <li><a href="https://github.com/turlamai-labs/burin" data-i18n="nav.github">GitHub</a></li>
+                    </ul>
+                </div>
+            </div>
+            <div class="kit-footer-bottom">
+                <span data-i18n="footer.copyright">© 2026 turlamai · 本地优先，隐私默认。</span>
+                <span class="kit-mono">site-kit v1.3.1</span>
+            </div>
+        </div>
+    </footer>
+
+    <script type="application/json" id="kit-i18n">{
+  "zh": {
+    "nav.brand": "Burin",
+    "nav.why": "为什么",
+    "nav.how": "工作方式",
+    "nav.status": "现状",
+    "nav.start": "开始",
+    "nav.github": "GitHub",
+    "hero.eyebrow": "跨平台 · Racket 核心 · Racket 扩展",
+    "hero.h1": "核心写在 Racket 里的跨平台可扩展编辑器。",
+    "hero.lead": "Burin 借鉴 Emacs 和 Vim，但不背它们的历史包袱：编辑核心用 Racket 写，在每个平台上原样运行，页面只渲染 Racket 返回的内容，扩展也用 Racket 写。",
+    "hero.cta": "查看 GitHub",
+    "hero.cta2": "如何开始",
+    "hero.badge": "技术验证 · 目前只有延迟测量",
+    "why.kicker": "为什么",
+    "why.title": "从真实任务出发。",
+    "why.lead": "决定是否尝试之前，需要知道的几件事。",
+    "how.kicker": "工作方式",
+    "how.title": "命令行就是同一个产品。",
+    "how.lead": "下面是仓库里现在就能运行的命令。",
+    "status.kicker": "现状",
+    "status.title": "测量结果",
+    "start.kicker": "开始",
+    "start.title": "三步上手。",
+    "start.note": "还没有发布版本，目前从源码运行。",
+    "footer.tagline": "核心写在 Racket 里的可扩展编辑器。",
+    "footer.product": "产品",
+    "footer.family": "家族",
+    "footer.legal": "条款",
+    "footer.releases": "版本发布",
+    "footer.portal": "全部产品",
+    "footer.license": "许可协议",
+    "footer.copyright": "© 2026 turlamai · 本地优先，隐私默认。",
+    "why.c1.title": "一个核心，多平台",
+    "why.c1.body": "编辑逻辑住在 Racket 里，不按平台各写一份。",
+    "why.c2.title": "页面只做渲染",
+    "why.c2.body": "界面只呈现 Racket 返回的内容，不在前端另写一套编辑规则。",
+    "why.c3.title": "Racket 扩展",
+    "why.c3.body": "扩展与核心用同一种语言编写。",
+    "why.c4.title": "先量再定",
+    "why.c4.body": "先回答一个问题：按键能否足够快地往返 WebView、Racket、WebView，让打字感觉即时。",
+    "status.done.title": "Windows x64 已测",
+    "status.done.body": "Racket 9.3、Glaze 0.20、WebView2，200 次连续采样：原生桥接请求到响应 p50 20.8 ms、p95 22.0 ms、p99 26.3 ms；HTTP 适配器约 4.5 ms。",
+    "status.next.title": "结论与下一步",
+    "status.next.body": "预算是 p99 低于 10 ms。原生桥接较慢是因为 Windows 宿主消息循环每轮休眠 10 ms，架构确认前要改成事件驱动。macOS 和 Linux 尚未测量。",
+    "start.s1.title": "安装 Racket 与 Glaze",
+    "start.s1.body": "需要 Racket 9.0 或更新版本，以及 Glaze 包和它要求的平台 WebView 运行时。",
+    "start.s2.title": "打开窗口手动输入",
+    "start.s2.body": "racket main.rkt 打开窗口，直接打字感受延迟。",
+    "start.s3.title": "跑脚本化基准",
+    "start.s3.body": "BURIN_BENCH_AUTO=1 racket main.rkt 输出 p50/p95/p99，BURIN_BENCH_OUT 另存为 JSON。"
+  },
+  "en": {
+    "nav.brand": "Burin",
+    "nav.why": "Why",
+    "nav.how": "How it works",
+    "nav.status": "Status",
+    "nav.start": "Get started",
+    "nav.github": "GitHub",
+    "hero.eyebrow": "Cross-platform · Racket core · Racket extensions",
+    "hero.h1": "A cross-platform extensible editor with a Racket core.",
+    "hero.lead": "Burin learns from Emacs and Vim without carrying their baggage: the editing core lives in Racket and runs on every platform unchanged, the page only renders what Racket returns, and extensions are written in Racket.",
+    "hero.cta": "View on GitHub",
+    "hero.cta2": "How to start",
+    "hero.badge": "Spike · latency measurement only",
+    "why.kicker": "Why",
+    "why.title": "Start with a real task.",
+    "why.lead": "What you need to know before deciding to try it.",
+    "how.kicker": "How it works",
+    "how.title": "The command line is the same product.",
+    "how.lead": "These commands run from the repository today.",
+    "status.kicker": "Status",
+    "status.title": "Measurements",
+    "start.kicker": "Get started",
+    "start.title": "Up and running in three steps.",
+    "start.note": "No release yet; run it from source for now.",
+    "footer.tagline": "An extensible editor with a Racket core.",
+    "footer.product": "Product",
+    "footer.family": "Family",
+    "footer.legal": "Legal",
+    "footer.releases": "Releases",
+    "footer.portal": "All products",
+    "footer.license": "License",
+    "footer.copyright": "© 2026 turlamai · Local-first, private by default.",
+    "why.c1.title": "One core, every platform",
+    "why.c1.body": "The editing logic lives in Racket and is not rewritten per platform.",
+    "why.c2.title": "The page only renders",
+    "why.c2.body": "The UI presents what Racket returns instead of keeping its own editing rules.",
+    "why.c3.title": "Racket extensions",
+    "why.c3.body": "Extensions are written in the same language as the core.",
+    "why.c4.title": "Measure first",
+    "why.c4.body": "The first question is whether a keystroke can travel WebView → Racket → WebView fast enough for typing to feel immediate.",
+    "status.done.title": "Measured on Windows x64",
+    "status.done.body": "Racket 9.3, Glaze 0.20, WebView2, 200 sequential samples: native bridge request to response p50 20.8 ms, p95 22.0 ms, p99 26.3 ms; HTTP adapter about 4.5 ms.",
+    "status.next.title": "Conclusion and next step",
+    "status.next.body": "The budget is p99 below 10 ms. The native bridge is slower because the Windows host message loop sleeps 10 ms per iteration; it must become event-driven before the architecture is confirmed. macOS and Linux are not measured yet.",
+    "start.s1.title": "Install Racket and Glaze",
+    "start.s1.body": "You need Racket 9.0 or later, the Glaze package and the platform WebView runtime it requires.",
+    "start.s2.title": "Open the window and type",
+    "start.s2.body": "racket main.rkt opens the window so you can type and feel the latency.",
+    "start.s3.title": "Run the scripted benchmark",
+    "start.s3.body": "BURIN_BENCH_AUTO=1 racket main.rkt prints p50/p95/p99; BURIN_BENCH_OUT also writes the summary as JSON."
+  }
+}</script>
+</body>
+
+</html>
