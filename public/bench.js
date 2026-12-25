@@ -54,15 +54,36 @@ function renderStats() {
   }
 }
 
+// WebKit stops calling requestAnimationFrame while the window is not on
+// screen in front, so a run started unattended would wait forever on its
+// first frame. Wait once, with a limit; after a frame fails to arrive the
+// run carries on without paint samples and says so in the report.
+let framesSeen = true;
+
 function nextFrame() {
-  return new Promise(resolve => requestAnimationFrame(resolve));
+  if (!framesSeen) return Promise.resolve(false);
+  return new Promise(resolve => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      framesSeen = false;
+      resolve(false);
+    }, 250);
+    requestAnimationFrame(() => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(true);
+    });
+  });
 }
 
 function record(bucket, paintBucket, t0) {
   const rt = performance.now() - t0;
   samples[bucket].push(rt);
-  return nextFrame().then(() => {
-    samples[paintBucket].push(performance.now() - t0);
+  return nextFrame().then(painted => {
+    if (painted) samples[paintBucket].push(performance.now() - t0);
     renderStats();
   });
 }
@@ -95,6 +116,7 @@ async function burst(n) {
     const t0 = performance.now();
     await glaze.api.ping();
     samples.ping.push(performance.now() - t0);
+    if (i % 10 === 0) renderStats();
   }
 }
 
@@ -115,7 +137,7 @@ async function script(n) {
 
 async function sendReport(kind) {
   const report = {
-    kind, transport, auto: kind === 'auto',
+    kind, transport, auto: kind === 'auto', frames: framesSeen,
     platform: navigator.platform, userAgent: navigator.userAgent, dpr: devicePixelRatio,
     ping: samples.ping, key: samples.key, keyToPaint: samples.keyToPaint,
     localKey: samples.localKey, localKeyToPaint: samples.localKeyToPaint,
@@ -123,7 +145,8 @@ async function sendReport(kind) {
   };
   summary = await glaze.api.benchReport({ report });
   renderStats();
-  status.textContent = `Reported (${transport}). ${summary.ime.length} IME events.`;
+  status.textContent = `Reported (${transport}). ${summary.ime.length} IME events.` +
+    (framesSeen ? '' : ' Window not visible: no frames arrived, paint numbers left out.');
 }
 
 // ---- input capture ----

@@ -3,6 +3,8 @@
 ;; in Racket, so they are tested without a window.
 
 (require rackunit
+         json
+         racket/port
          "../main.rkt")
 
 (define (reset!) (clear!))
@@ -33,10 +35,19 @@
  "summarize reports percentiles over sorted samples"
  (define s (summarize '(5 1 3 2 4)))
  (check-equal? (hash-ref s 'count) 5)
- (check-equal? (hash-ref s 'min) 1)
- (check-equal? (hash-ref s 'max) 5)
- (check-equal? (hash-ref s 'p50) 3)
- (check-equal? (hash-ref s 'mean) 3))
+ (check-equal? (hash-ref s 'min) 1.0)
+ (check-equal? (hash-ref s 'max) 5.0)
+ (check-equal? (hash-ref s 'p50) 3.0)
+ (check-equal? (hash-ref s 'mean) 3.0))
+
+(test-case
+ "summarize turns exact JSON rationals into floats the JSON writer accepts"
+ ;; JSON decimals arrive as exact rationals; a mean over them used to be a
+ ;; fraction such as 171/50, which write-json rejects.
+ (define s (summarize (list (/ 163 10) (/ 151 10) (/ 171 10))))
+ (check-equal? (hash-ref s 'mean) 16.166666666666668)
+ (define out (with-output-to-string (lambda () (write-json (hasheq 'mean (hash-ref s 'mean))))))
+ (check-equal? out "{\"mean\":16.166666666666668}"))
 
 (test-case
  "summarize ignores non-numbers and handles no samples"
