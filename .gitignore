@@ -1,0 +1,4 @@
+compiled/
+dist/
+*.zo
+*.dep
