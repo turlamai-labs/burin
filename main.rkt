@@ -50,7 +50,10 @@
       (list-ref sorted (min (sub1 (length sorted)) (inexact->exact (floor (* q (length sorted))))))))
 
 (define (summarize samples)
-  (define s (sort (numbers samples) <))
+  ;; JSON decimals arrive as exact rationals (16.3 is 163/10); a mean over
+  ;; them is a fraction, which the JSON writer rejects. Everything here is
+  ;; a duration, so floats are the right representation.
+  (define s (sort (map exact->inexact (numbers samples)) <))
   (define n (length s))
   (if (zero? n)
       (hasheq 'count 0)
@@ -71,9 +74,14 @@
           'keyToPaint (summarize (hash-ref report 'keyToPaint '()))
           'localKey (summarize (hash-ref report 'localKey '()))
           'localKeyToPaint (summarize (hash-ref report 'localKeyToPaint '()))
-          'ime (hash-ref report 'ime '())))
+          'ime (hash-ref report 'ime '())
+          ;; #f when the window was not visible and no frame arrived: the
+          ;; paint numbers are then absent by design, not by failure.
+          'frames (hash-ref report 'frames #t)))
 
 (define (print-summary! summary)
+  (unless (hash-ref summary 'frames #t)
+    (printf "[bench] window not visible: no frames arrived, paint numbers left out\n"))
   (define (row label key)
     (define s (hash-ref summary key))
     (when (> (hash-ref s 'count 0) 0)
