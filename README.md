@@ -11,9 +11,18 @@ Racket returns, and extensions are written in Racket.
 WebView → Racket → WebView fast enough for typing to feel immediate. The
 repository currently contains that measurement and nothing else.
 
+## Install
+
+Burin is in the spike stage and publishes no installer. Build the editor
+from source with `raco glaze build --entry main.rkt --out dist`; the
+resulting `dist/` runs on macOS (Apple Silicon), Windows x64 and Linux
+x64. Releases carry per-platform installers, `SHA256SUMS` and an
+Ed25519-signed `update-manifest.json` verified against the key pinned in
+`shared/update-public.pem`.
+
 ## Run the latency spike
 
-Requirements: Racket 9.0 or later and the [Glaze](https://github.com/turlamai/glaze)
+Requirements: Racket 9.0 or later and the [Glaze](https://github.com/turlamai-labs/glaze)
 package (`raco pkg install --auto glaze`), plus the platform WebView
 runtime that Glaze requires.
 
