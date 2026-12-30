@@ -8,9 +8,13 @@
 **当前阶段：技术验证（spike）。** 第一个问题是按键能否足够快地往返
 WebView → Racket → WebView，让打字感觉不到延迟。仓库目前只包含这项测量。
 
+## 安装
+
+Burin 处于技术验证阶段，尚未发布安装包。用 `raco glaze build --entry main.rkt --out dist` 从源码构建，生成的 `dist/` 可在 macOS（Apple Silicon）、Windows x64 与 Linux x64 上运行。正式版本会附带各平台安装包、`SHA256SUMS` 以及用仓内 `shared/update-public.pem` 所钉公钥验签的 Ed25519 签名 `update-manifest.json`。
+
 ## 运行延迟基准
 
-需要 Racket 9.0 以上、[Glaze](https://github.com/turlamai/glaze) 包
+需要 Racket 9.0 以上、[Glaze](https://github.com/turlamai-labs/glaze) 包
 （`raco pkg install --auto glaze`），以及 Glaze 要求的平台 WebView 运行时。
 
 ```sh

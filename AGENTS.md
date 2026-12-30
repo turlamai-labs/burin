@@ -30,4 +30,11 @@ title/URL/PNG evidence, and `raco glaze build` for distributable output.
   - 按键路径上不做后台工作；后台任务放进 place。
   - 没有三平台延迟证据之前不进入 Core 阶段。
 - 当前决策：先验证按键往返延迟，预算 p99 低于 10 ms（见 issue #1）。
-- 详细说明：`docs/architecture.md`。发版套件待 Glaze 模板提供后生成（见 issue #2）。
+- 详细说明：`docs/architecture.md`。
+
+## 发版与更新
+
+- 发版套件（`VERSION`、`info.rkt`、`CHANGELOG.md`、`scripts/`、`tests/update-test.rkt`、`.github/workflows/`）由 `raco glaze init` 生成；`raco glaze doctor --release` 在套件不完整或更新信任根未钉入时拒绝通过。
+- `info.rkt`、`VERSION` 与 `CHANGELOG.md` 在同一次提交里一起递增；CI 运行 `raco glaze check-release-version --carrier VERSION`。
+- `scripts/update-keys.sh` 把更新公钥钉入 `shared/update.rktd` 与 `shared/update-public.pem`；私钥只存在于仓库 secret `UPDATE_ED25519_PRIVATE_KEY`。
+- `v*` 标签发布 draft release；各平台安装、升级与恢复检查通过后再提升为正式版。
