@@ -39,6 +39,9 @@
          "buffer.rkt"
          "commands.rkt"
          "completion.rkt"
+         ;; `git-status` is also a command name, so the function it calls is
+         ;; imported under a different name.
+         (rename-in "git.rkt" [git-status git-working-tree-status])
          "keys.rkt"
          "keymap.rkt"
          "modal.rkt"
@@ -229,6 +232,7 @@
     (cons 'C-d 'delete-char)
     (cons 'C-k 'kill-line)
     (cons 'C-y 'yank)
+    (cons 'M-y 'yank-pop)
     (cons 'C-w 'kill-region)
     (cons 'M-w 'copy-region)
     (cons 'C-space 'set-mark)
@@ -307,7 +311,76 @@
     (buffer-group b 'insert
                   (lambda ()
                     (define p (buffer-point b))
-                    (buffer-insert! b (car p) (cdr p) text)))))
+                    (define start (buffer-position->index b p))
+                    (buffer-insert! b (car p) (cdr p) text)
+                    ;; Remembered so M-y can swap it for the kill before it.
+                    (editor-option-set! ed 'last-yank (cons start (string-length text)))
+                    (editor-option-set! ed 'yank-index 0)
+                    (editor-option-set! ed 'yank-ring-length (max 1 (editor-kill-ring-length ed)))
+                    (void)))))
+
+(define-command yank-pop (ed arg) "Replace the last yank with the kill before it."
+  (define b (buf ed))
+  (define last (editor-option-ref ed 'last-yank #f))
+  (define ring (editor-option-ref ed 'yank-ring-length 1))
+  (define index (modulo (add1 (editor-option-ref ed 'yank-index 0)) ring))
+  (define text (and last (editor-kill-ring-ref ed index)))
+  (cond
+    [(not last) (editor-echo ed "Nothing to rotate; yank first")]
+    [else
+     (define start (car last))
+     (buffer-group b 'yank-pop
+                   (lambda ()
+                     (buffer-delete-region! b (buffer-index->position b start)
+                                            (buffer-index->position b (+ start (cdr last))))
+                     (define p (buffer-index->position b start))
+                     (buffer-insert! b (car p) (cdr p) text)))
+     (editor-option-set! ed 'last-yank (cons start (string-length text)))
+     (editor-option-set! ed 'yank-index index)]))
+
+;; ---- git ----
+;;
+;; The editor asks git and shows the answer in a buffer. Two commands cover the
+;; daily loop: what is modified, and what changed in this file.
+
+(define (buffer-or-cwd ed)
+  (or (buffer-path (buf ed)) (current-directory)))
+
+(define-command git-status (ed arg) "Show the working tree status in a buffer."
+  (define root (git-root (buffer-or-cwd ed)))
+  (cond
+    [(not (git-executable)) (editor-echo ed "Git needs git on PATH")]
+    [(not root) (editor-echo ed "Not inside a git repository")]
+    [else
+     (define entries (git-working-tree-status root))
+     (define header (format "~a: ~a changed file~a"
+                            (path->string root)
+                            (length entries) (if (= 1 (length entries)) "" "s")))
+     (editor-show-buffer! ed "*Git*"
+                          (string-join
+                           (cons header
+                                 (if (null? entries)
+                                     (list "" "Working tree clean")
+                                     (map status-line entries)))
+                           "\n"))
+     (editor-echo ed header)]))
+
+(define-command git-diff-buffer (ed arg) "Show the diff of the current file."
+  (define path (buffer-path (buf ed)))
+  (cond
+    [(not (git-executable)) (editor-echo ed "Git needs git on PATH")]
+    [(not path) (editor-echo ed "This buffer has no file")]
+    [else
+     (define root (git-root path))
+     (cond
+       [(not root) (editor-echo ed "Not inside a git repository")]
+       [else
+        (define diff (git-diff root (path->string (find-relative-path root path))))
+        (cond
+          [(string=? (string-trim diff) "") (editor-echo ed (format "No changes in ~a" (path->string path)))]
+          [else
+           (editor-show-buffer! ed "*Diff*" (string-trim diff #:right? #t))
+           (editor-echo ed (format "Diff of ~a" (path->string (file-name-from-path path))))])])]))
 
 (define-command kill-region (ed arg) "Kill the active region."
   (define b (buf ed))
@@ -675,6 +748,7 @@
   '(beginning-of-line end-of-line backward-char forward-char next-line previous-line
     delete-char kill-line yank kill-region copy-region set-mark keyboard-quit
     undo redo save-buffer write-file find-file switch-buffer kill-buffer quit-editor
+    yank-pop git-status git-diff-buffer
     search replace execute-command describe-command toggle-line-numbers save-and-quit
     search-backward goto-line beginning-of-buffer end-of-buffer
     project-search next-error previous-error
