@@ -8,6 +8,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/) and
 
 ### Added
 
+- An init file (`BURIN_INIT`, else `pref-dir/burin/init.rkt`) runs once at
+  startup with options, key bindings and plugin directories in reach; a broken
+  one is reported in the echo area and skipped.
+- Plugins load from a directory (`BURIN_PLUGINS`, else `pref-dir/burin/plugins`):
+  discovery reads each `info.rkt` manifest as a literal, so no plugin code runs
+  until one of its commands is used, and activation is lazy through
+  `command-activate-hook`.
+- `plugins/sample-hello/` is a working plugin, and a test runs it.
 - The window renders the core's frame: a canvas grid painted from runs, with
   the cursor, the mode line and the echo area part of the same grid.
 - Seven bridge routes: `api/config`, `api/frame`, `api/key`, `api/text`,
@@ -19,6 +27,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/) and
 
 ### Changed
 
+- A plugin builds its extensions from the context hash (`command`, `mode`,
+  `echo`) instead of requiring `core/` modules, so the API is one versioned
+  surface rather than an import list.
 - The page no longer holds any editing state: it measures cells, paints runs,
   forwards keys and keeps focus.
 - The gutter is the line number right-aligned, then one blank column; the

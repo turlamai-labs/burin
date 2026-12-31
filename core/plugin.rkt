@@ -31,6 +31,11 @@
          plugin-ensure-active!
          plugin-disable!
          plugin-enabled?
+         plugin-for-extension
+         plugin-owning
+         plugin-install-hooks!
+         plugin-note-error!
+         load-module-value
          plugins
          plugin-load-errors
          reset-plugins!)
@@ -40,7 +45,8 @@
          racket/match
          racket/string
          "commands.rkt"
-         "modes.rkt")
+         "modes.rkt"
+         "state.rkt")
 
 ;; ---- extension points ----
 ;;
@@ -143,6 +149,15 @@
 
 (struct plugin (manifest state reason) #:mutable)
 
+;; `dynamic-require` takes a module path, and an absolute file name is not one;
+;; a `(file ...)` path is. One helper, used for plugin entries and for init.
+(define (load-module-value path name)
+  (dynamic-require
+   (if (relative-path? path)
+       path
+       (list 'file (string-replace (path->string (simplify-path path)) "\\" "/")))
+   name))
+
 (define plugins-table (make-hash))  ; name -> plugin
 (define load-errors '())
 
@@ -185,6 +200,12 @@
     (set! load-errors (cons (cons name reason) load-errors))
     (void)))
 
+(define (plugin-note-error! name reason)
+  ;; A manifest that cannot even be read has no plugin record yet; the report
+  ;; is where it belongs.
+  (set! load-errors (cons (cons name reason) load-errors))
+  (void))
+
 (define (plugin-deactivate! name)
   (define p (plugin-find name))
   (when (and p (eq? (plugin-state p) 'active))
@@ -208,7 +229,7 @@
         (with-handlers ([exn:fail? (lambda (e)
                                      (plugin-disable! name (exn-message e))
                                      p)])
-          (define ns (dynamic-require entry 'activate))
+          (define ns (load-module-value entry 'activate))
           (define ctx (make-context m))
           (ns ctx)
           (set-plugin-state! p 'active)
@@ -221,18 +242,48 @@
   (and p (eq? (plugin-state p) 'enabled) (plugin-activate! name))
   (plugin-active? name))
 
+(define (plugin-for-extension point id)
+  ;; Which plugin put this id in the registry. The registry knows owners, so a
+  ;; failure can name the plugin instead of the editor.
+  (define entry (hash-ref (hash-ref registry point make-hash) id #f))
+  (and entry (car entry)))
+
+(define (plugin-owning point id)
+  ;; Which plugin *declared* this id in its manifest. That is what the lazy
+  ;; path needs: a command nobody registered yet still has a declared owner.
+  (for/first ([p (in-list (plugins))]
+              #:when (member (cons point id) (manifest-extensions (plugin-manifest p))))
+    (manifest-name (plugin-manifest p))))
+
+(define (plugin-install-hooks!)
+  ;; A command named by a manifest but not yet registered is a plugin that has
+  ;; not run: wake it, then let dispatch find the command it just registered.
+  (command-activate-hook
+   (lambda (name)
+     (define owner (plugin-owning 'command name))
+     (when owner (plugin-ensure-active! owner))))
+  (void))
+
 (define (reset-plugins!)
   (hash-clear! plugins-table)
   (hash-clear! registry)
+  (command-activate-hook #f)
   (set! load-errors '()))
 
-;; The context a plugin receives. It is deliberately small: registration, a
-;; permission check and the editor it was given, nothing else.
+;; The context a plugin receives. It is deliberately small: the constructors it
+;; needs to build an extension, registration, a permission check and one way to
+;; report. A plugin therefore requires nothing from the editor's internals — it
+;; talks to this hash, which is the versioned API.
 (define (make-context m)
   (hasheq 'api current-plugin-api
           'name (manifest-name m)
           'register (lambda (point id value)
                       (register-extension! point id (manifest-name m) value))
+          'command (lambda (name proc documentation)
+                     (command name proc documentation (manifest-name m)))
+          'mode (lambda (name label extensions)
+                  (major-mode name label #f extensions #f))
+          'echo (lambda (ed text) (editor-echo ed text))
           'permitted? (lambda (perm) (plugin-permitted? m perm))
           'require-permission! (lambda (perm) (check-permission! m perm))))
 

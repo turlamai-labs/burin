@@ -1,31 +1,35 @@
 # Plugins
 
-Status: the contract below is implemented by `core/plugin.rkt`; the plugin
-manager UI and the sandbox arrive with the Extensions stage.
+Status: the contract below is implemented by `core/plugin.rkt` and
+`core/plugin-loader.rkt`, with `plugins/sample-hello/` as the worked example.
+The plugin manager UI and signature checking arrive with the Extensions stage.
 
 A plugin is a Racket package. There is no bespoke manifest format, no second
-language and no JavaScript bridge: a plugin ships `info.rkt`, `raco pkg
-install` puts it on the path, and the editor loads it. Everything the core
+language and no JavaScript bridge: a plugin ships `info.rkt` and an entry
+module, and the editor loads it from a plugin directory. Everything the core
 does is reachable through the same registry, so a plugin cannot do less than a
 built-in feature, and a built-in feature cannot cheat.
 
 ## Manifest
 
-The manifest is a hash in the package's `info.rkt`, read without running any
-plugin code:
+The manifest is the `burin-plugin` hash in the package's `info.rkt`. It is read
+as a **literal** — the loader parses the datum and never instantiates the file,
+so no plugin code runs during discovery:
 
 ```racket
 #lang info
 (define burin-plugin
-  (hasheq 'name "burin-drracket"
-          'version "0.1.0"
-          'api 1
-          'permissions '(buffer-read buffer-write filesystem)
-          'extensions '((command . drracket-check-syntax)
-                        (mode . racket-mode)
-                        (hook . on-save-check))
-          'entry "burin-drracket/main.rkt"))
+  (hash 'name "sample-hello"
+        'version "0.1.0"
+        'api 1
+        'permissions '(editor-state)
+        'extensions (list (cons 'command 'hello))
+        'entry "main.rkt"))
 ```
+
+Only literals are allowed in the manifest: `hash`/`hasheq`, `list`, `list*`,
+`cons`, `append`, `quote`, and the usual atoms. Anything else is a manifest
+error, reported like any other load failure.
 
 | Key | Meaning |
 | --- | --- |
@@ -34,16 +38,31 @@ plugin code:
 | `api` | The extension API the plugin was written against. |
 | `permissions` | What the plugin may do; the editor refuses anything else. |
 | `extensions` | What the plugin intends to register, for the plugin list. |
-| `entry` | Module that provides `activate`. |
+| `entry` | Module that provides `activate`, relative to the package. |
 
-`activate` receives one hash and registers what it advertised:
+## What `activate` gets
+
+`activate` receives one hash. It is the versioned API: a plugin needs nothing
+from the editor's internals, and does not `require` any `core/` module.
+
+| Key | Value |
+| --- | --- |
+| `api` | The API version, so a plugin can assert what it was written for. |
+| `name` | The plugin's own name, for owners and messages. |
+| `register` | `(point id value)` — the only way in. |
+| `command` | `(name proc documentation)` → a `command` struct owned by this plugin. |
+| `mode` | `(name label extensions)` → a `major-mode`. |
+| `echo` | `(ed text)` — the echo area, the only output a plugin gets today. |
+| `permitted?` | `(permission)` → boolean. |
+| `require-permission!` | `(permission)` — raises unless the manifest declared it. |
 
 ```racket
 (define (activate ctx)
-  (define register (hash-ref ctx 'register))
-  ((hash-ref ctx 'require-permission!) 'buffer-write)
-  (register 'command 'hello
-            (command 'hello (lambda (ed arg) (void)) "Say hello." (hash-ref ctx 'name))))
+  ((hash-ref ctx 'require-permission!) 'editor-state)
+  ((hash-ref ctx 'register) 'command 'hello
+   ((hash-ref ctx 'command) 'hello
+    (lambda (ed arg) ((hash-ref ctx 'echo) ed "Hello."))
+    "Say hello.")))
 ```
 
 ## Extension points
@@ -76,10 +95,23 @@ that grows a new capability has to say so in its `info.rkt` before it can run.
 The declaration is visible in the plugin list, which is the point: the user can
 see what a package asked for before trusting it.
 
+## Where plugins are found
+
+`BURIN_PLUGINS` if set, otherwise `(find-system-path 'pref-dir)/burin/plugins`.
+Every subdirectory with an `info.rkt` whose first line is `#lang info` is a
+package; anything else is ignored. A package that fails to read is recorded in
+`plugin-load-errors` and the rest still load.
+
+`BURIN_PLUGINS=<checkout>/plugins raco run main.rkt` runs the editor with the
+sample plugin, and `M-x hello` proves the whole path end to end.
+
 ## Loading, failure and trust
 
-- Loading is lazy: registering a manifest does not run code. The entry module
-  is required on first activation.
+- Discovery reads manifests only. Nothing runs.
+- Activation is lazy: the first `M-x`, keystroke or hook that resolves to a
+  command a manifest declares wakes that plugin, which registers its
+  extensions, and then the command runs. `plugin-install-hooks!` installs that
+  path into `command-activate-hook`.
 - A plugin that raises during activation is disabled, its message is kept in
   `plugin-load-errors`, and the editor keeps running. A broken plugin must not
   cost the buffer.
@@ -87,6 +119,25 @@ see what a package asked for before trusting it.
   editor), signed (published by the maintainer), community (anything else).
   The Extensions stage adds signature checking and the sandbox; until then a
   plugin is ordinary Racket code and is trusted like a package install.
+
+## Settings
+
+One init file, `BURIN_INIT` or `(find-system-path 'pref-dir)/burin/init.rkt`,
+run once at startup. It is Racket, not a configuration language, because every
+choice the editor offers is already an option, a command or a key binding:
+
+```racket
+#lang racket/base
+(provide init)
+(define (init ctx)
+  ((hash-ref ctx 'set-option!) 'line-numbers? #t)
+  ((hash-ref ctx 'bind-key!) "C-c t" "toggle-line-numbers")
+  ((hash-ref ctx 'discover-plugins!) (list "/home/me/burin-plugins")))
+```
+
+The context keys are `editor`, `set-option!`, `bind-key!`, `register-plugin!`,
+`discover-plugins!`, `plugin-dirs` and `command`. A missing init file is
+normal; a broken one is reported in the echo area as `init: …` and skipped.
 
 ## What is deliberately not here
 
