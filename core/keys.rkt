@@ -105,8 +105,10 @@
       [(string=? s "dollar") "$"]
       [else s]))
   (define pieces (string-split str "-"))
-  (define mods (take pieces (sub1 (length pieces))))
-  (define base-raw (last pieces))
+  ;; "-" is a key, not an empty modifier list with an empty base.
+  (define parts (if (null? pieces) (list "-") pieces))
+  (define mods (take parts (sub1 (length parts))))
+  (define base-raw (last parts))
   (define base (norm base-raw))
   (define aliases
     (hash ":" 'colon "?" 'question "/" 'slash "\"" 'doublequote

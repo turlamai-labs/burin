@@ -99,6 +99,14 @@ character occupies two cells and a zero-width mark none. If the two tables
 disagree, the row drifts after the first wide character, so a change to one is
 a change to the other.
 
+## Completion
+
+`core/completion.rkt` holds the part of TAB that has no state: prefix matching,
+the common prefix, how much of a word to accept, and path listing. The editor
+supplies candidates by minibuffer *kind* — `command` for `M-x`, `buffer` for
+`C-x b`, `file` for `C-x C-f`, `ex` for `:` — so one key completes every prompt
+and a new prompt only has to name its kind.
+
 ## Testing
 
 | Layer | Test | Runs in |

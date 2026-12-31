@@ -4,10 +4,13 @@
 
 (require rackunit
          racket/file
+         racket/list
          racket/string
          "../../core/buffer.rkt"
+         "../../core/commands.rkt"
          "../../core/editor.rkt"
-         "../../core/keys.rkt")
+         "../../core/keys.rkt"
+         "../../core/state.rkt")
 
 (define (new-ed [text ""])
   (make-burin-editor (make-buffer text #:name "test")))
@@ -176,3 +179,53 @@
  (define ed (new-ed "a\n   b"))
  (keys! ed "J")
  (check-equal? (text ed) "a b"))
+
+(test-case
+ "TAB in M-x completes a command name and its documentation"
+ (define ed (new-ed ""))
+ (keys! ed "M-x")
+ (keys! ed "t" "o" "g" "tab")
+ (check-equal? (editor-mini-text ed) "toggle-line-numbers")
+ (keys! ed "return")
+ (check-true (editor-option-ref ed 'line-numbers? #f)))
+
+(test-case
+ "TAB on an ambiguous prefix completes what they share"
+ (define ed (new-ed ""))
+ (keys! ed "M-x")
+ (keys! ed "s" "a" "v" "tab")
+ (check-equal? (editor-mini-text ed) "save-")
+ (check-true (string-contains? (editor-last-message ed) "candidate")))
+
+(test-case
+ "TAB in switch-buffer completes a buffer name"
+ (define dir (make-temporary-file "burin-tab-~a" 'directory))
+ (define file (build-path dir "tabme.txt"))
+ (display "x" (open-output-file file #:exists 'truncate))
+ (define ed (new-ed ""))
+ (editor-open-file! ed (path->string file))
+ (check-equal? (buffer-name (editor-current-buffer ed)) "tabme.txt")
+ (editor-switch-buffer! ed "test")
+ (keys! ed "C-x" "b")
+ (keys! ed "t" "a" "b" "tab")
+ (check-equal? (editor-mini-text ed) "tabme.txt")
+ (keys! ed "return")
+ (check-equal? (buffer-name (editor-current-buffer ed)) "tabme.txt"))
+
+(test-case
+ "a dash is a key, not an empty modifier"
+ (define ed (new-ed ""))
+ (keys! ed "i" "-" "x" "escape")
+ (check-equal? (text ed) "-x"))
+
+(test-case
+ "the plugin list is a buffer and refreshing it does not make a second copy"
+ (define ed (new-ed ""))
+ (run-command ed 'plugin-list)
+ (check-equal? (buffer-name (editor-current-buffer ed)) "*Plugins*")
+ (define first-text (text ed))
+ (check-true (string-contains? first-text "plugin"))
+ (run-command ed 'plugin-list)
+ (check-equal? (length (filter (lambda (b) (string=? (buffer-name b) "*Plugins*"))
+                                (editor-buffers ed)))
+               1))

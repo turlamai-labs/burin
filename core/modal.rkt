@@ -816,6 +816,9 @@
         (unless (string=? t "")
           (set-editor-mini-text! ed (substring t 0 (sub1 (string-length t))))
           (set-editor-mini-pt! ed (string-length (editor-mini-text ed))))]
+       [(eq? spec 'tab)
+        (define complete (minibuffer-complete-hook))
+        (when complete (complete ed))]
        [(not (string=? text ""))
         (define t (editor-mini-text ed))
         (define p (min (editor-mini-pt ed) (string-length t)))
