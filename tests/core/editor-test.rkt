@@ -1,0 +1,178 @@
+#lang racket/base
+;; Behavior tests for the modal grammar and the command layer, driven through
+;; the same key entry point the page uses.
+
+(require rackunit
+         racket/file
+         racket/string
+         "../../core/buffer.rkt"
+         "../../core/editor.rkt"
+         "../../core/keys.rkt")
+
+(define (new-ed [text ""])
+  (make-burin-editor (make-buffer text #:name "test")))
+
+(define (keys! ed . ks)
+  (for ([k (in-list ks)]) (editor-key-string! ed k))
+  ed)
+
+(define (text ed) (buffer-text (editor-current-buffer ed)))
+(define (point ed) (buffer-point (editor-current-buffer ed)))
+(define (col ed) (cdr (point ed)))
+(define (line ed) (car (point ed)))
+
+(test-case
+ "insert mode types text and escape returns to normal"
+ (define ed (new-ed ""))
+ (keys! ed "i" "h" "e" "l" "l" "o" "escape")
+ (check-equal? (text ed) "hello")
+ (check-equal? (point ed) (cons 0 4)))
+
+(test-case
+ "a appends after the cursor and A at the line end"
+ (define ed (new-ed "abc"))
+ (keys! ed "a" "X" "escape")
+ (check-equal? (text ed) "aXbc")
+ (keys! ed "A" "Y" "escape")
+ (check-equal? (text ed) "aXbcY"))
+
+(test-case
+ "o opens a line below and O above"
+ (define ed (new-ed "abc"))
+ (keys! ed "o" "x" "escape")
+ (check-equal? (text ed) "abc\nx")
+ (keys! ed "O" "y" "escape")
+ (check-equal? (text ed) "abc\ny\nx"))
+
+(test-case
+ "x deletes under the cursor and 3x deletes three"
+ (define ed (new-ed "abcdef"))
+ (keys! ed "x")
+ (check-equal? (text ed) "bcdef")
+ (keys! ed "3" "x")
+ (check-equal? (text ed) "ef"))
+
+(test-case
+ "X deletes before the cursor"
+ (define ed (new-ed "abcdef"))
+ (keys! ed "l" "l" "X")
+ (check-equal? (text ed) "acdef"))
+
+(test-case
+ "dw deletes a word and d dollar deletes to the line end"
+ (define ed (new-ed "one two three"))
+ (keys! ed "d" "w")
+ (check-equal? (text ed) "two three")
+ (keys! ed "d" "dollar")
+ (check-equal? (text ed) ""))
+
+(test-case
+ "dd removes the whole line and 2dd removes two"
+ (define ed (new-ed "a\nb\nc"))
+ (keys! ed "d" "d")
+ (check-equal? (text ed) "b\nc")
+ (keys! ed "2" "d" "d")
+ (check-equal? (text ed) ""))
+
+(test-case
+ "cw changes a word and leaves insert mode at the gap"
+ (define ed (new-ed "one two"))
+ (keys! ed "c" "w" "X" "escape")
+ (check-equal? (text ed) "Xtwo"))
+
+(test-case
+ "yy then p pastes the line below"
+ (define ed (new-ed "a\nb"))
+ (keys! ed "y" "y" "p")
+ (check-equal? (text ed) "a\na\nb"))
+
+(test-case
+ "a typing run undoes as one step"
+ (define ed (new-ed ""))
+ (keys! ed "i" "a" "b" "c" "escape")
+ (keys! ed "u")
+ (check-equal? (text ed) ""))
+
+(test-case
+ "undo and redo walk the edits"
+ (define ed (new-ed "abc"))
+ (keys! ed "x" "u")
+ (check-equal? (text ed) "abc")
+ (keys! ed "C-r")
+ (check-equal? (text ed) "bc"))
+
+(test-case
+ "visual selection deletes what it covers"
+ (define ed (new-ed "abcdef"))
+ (keys! ed "v" "l" "l" "d")
+ (check-equal? (text ed) "def"))
+
+(test-case
+ "ci( replaces the inside of parentheses"
+ (define ed (new-ed "f(a, b)"))
+ (keys! ed "f" "lparen" "c" "i" "lparen" "x" "escape")
+ (check-equal? (text ed) "f(x)"))
+
+(test-case
+ "gg and G jump to the ends of the buffer"
+ (define ed (new-ed "a\nb\nc"))
+ (keys! ed "G")
+ (check-equal? (line ed) 2)
+ (keys! ed "g" "g")
+ (check-equal? (line ed) 0))
+
+(test-case
+ "w and b move by words"
+ (define ed (new-ed "one two"))
+ (keys! ed "w")
+ (check-equal? (col ed) 4)
+ (keys! ed "b")
+ (check-equal? (col ed) 0))
+
+(test-case
+ "emacs keys still work in normal mode"
+ (define ed (new-ed "abcdef"))
+ (keys! ed "C-e")
+ (check-equal? (col ed) 6)
+ (keys! ed "C-a")
+ (check-equal? (col ed) 0))
+
+(test-case
+ "search finds the next occurrence"
+ (define ed (new-ed "alpha beta alpha"))
+ (keys! ed "slash" "a" "l" "p" "h" "a" "return")
+ (check-equal? (col ed) 11))
+
+(test-case
+ "ex write saves the file and clears the modified flag"
+ (define path (make-temporary-file "burin-~a.txt"))
+ (define ed (make-burin-editor (make-buffer "hello" #:name "tmp" #:path path)))
+ (keys! ed "x")
+ (check-true (buffer-modified? (editor-current-buffer ed)))
+ (editor-execute-ex! ed (format "w ~a" (path->string path)))
+ (check-equal? (file->string path) "ello")
+ (check-false (buffer-modified? (editor-current-buffer ed))))
+
+(test-case
+ "ex goto moves to a line"
+ (define ed (new-ed "a\nb\nc"))
+ (editor-execute-ex! ed "3")
+ (check-equal? (line ed) 2))
+
+(test-case
+ "ex replace rewrites every occurrence"
+ (define ed (new-ed "a b a b a"))
+ (editor-execute-ex! ed "%s/a/x/g")
+ (check-equal? (text ed) "x b x b x"))
+
+(test-case
+ "counts work with motions used as operators"
+ (define ed (new-ed "one two three four"))
+ (keys! ed "2" "d" "w")
+ (check-equal? (text ed) "three four"))
+
+(test-case
+ "J joins the next line with one space"
+ (define ed (new-ed "a\n   b"))
+ (keys! ed "J")
+ (check-equal? (text ed) "a b"))

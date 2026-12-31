@@ -26,10 +26,11 @@ core lives in Racket and the WebView is a renderer.
 
 ## Stages
 
-1. **Spike** (current): prove the keystroke round trip on all three
+1. **Spike** (done): prove the keystroke round trip on all three
    platforms. The budget is p99 below 10 ms.
-2. **Core**: buffer, commands, keymaps, modal grammar, undo, modes, in
-   Racket with behavior tests and a CLI entry.
+2. **Core** (current): buffer, commands, keymaps, modal grammar, undo, modes,
+   the frame grid, the plugin registry, in Racket with behavior tests and a
+   CLI entry (`bin/burin.rkt`).
 3. **Editor**: files, project, search, LSP, git, terminal, settings.
 4. **Extensions**: plugin loading, Racket REPL in the editor, the
    DrRacket-derived plugins.

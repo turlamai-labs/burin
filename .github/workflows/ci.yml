@@ -23,6 +23,8 @@ jobs:
         run: raco pkg install --auto --no-docs --skip-installed glaze
       - name: Updater trust-root test
         run: raco test tests/update-test.rkt
+      - name: Core behavior tests
+        run: raco test tests/core
       - name: Release version alignment
         run: raco glaze check-release-version --carrier VERSION
       - name: Release gate
