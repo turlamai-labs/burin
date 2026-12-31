@@ -423,6 +423,71 @@
 (define-command write-file (ed arg) "Save the current buffer under a new name."
   (editor-save-as! ed))
 
+;; ---- looking at results ----
+;;
+;; *Search*, *Git* and *Diff* are plain buffers, so the thing that makes them
+;; useful is one command that reads the line under point and goes there.
+
+(define (line-at-point ed)
+  (define b (buf ed))
+  (buffer-line b (buffer-point-line b)))
+
+(define (open-result-line! ed root line)
+  ;; "path:line: text" (search) or " M path" (git status). Anything else is
+  ;; left alone with a message rather than a guess.
+  (define search (regexp-match #rx"^(.+):([0-9]+):" line))
+  ;; Counted repetition is not portable across regexp engines, so the two
+  ;; status columns are spelled out.
+  (define status (regexp-match #rx"^([ MADRCU?!])([ MADRCU?!])[ \t]+(.+)$" line))
+  (cond
+    [search
+     (define path (build-path root (cadr search)))
+     (editor-open-file! ed path)
+     (editor-goto-position! ed (sub1 (string->number (caddr search))) 0)
+     (editor-ensure-visible! ed)
+     (editor-echo ed (format "~a:~a" (cadr search) (caddr search)))]
+    [status
+     (define path (build-path root (cadddr status)))
+     (editor-open-file! ed path)
+     (editor-echo ed (cadddr status))]
+    [else (editor-echo ed "No file named on this line")]))
+
+(define-command open-at-point (ed arg) "Open the file named on the current line."
+  (define root (editor-option-ref ed 'search-root (project-root)))
+  (open-result-line! ed root (line-at-point ed)))
+
+(define-command revert-buffer (ed arg) "Reload the current file from disk."
+  (define b (buf ed))
+  (define path (buffer-path b))
+  (cond
+    [(not path) (editor-echo ed "This buffer has no file")]
+    [(not (file-exists? path)) (editor-echo ed (format "~a is gone" (path->string path)))]
+    [else
+     (define text (file->string path))
+     (buffer-group b 'revert
+                  (lambda ()
+                    (define last-line (sub1 (buffer-line-count b)))
+                    (buffer-delete-region! b (cons 0 0)
+                                           (cons last-line (buffer-line-length b last-line)))
+                    (buffer-insert! b 0 0 text)))
+     (set-buffer-modified?! b #f)
+     (buffer-point-set! b 0 0)
+     (editor-echo ed (format "Reverted ~a" (path->string path)))]))
+
+(define-command list-buffers (ed arg) "List the open buffers."
+  (define rows
+    (for/list ([b (in-list (editor-buffers ed))])
+      (format "~a  ~a  ~a"
+              (buffer-display-name b)
+              (if (buffer-modified? b) "modified" "        ")
+              (if (buffer-path b) (path->string (buffer-path b)) "[no file]"))))
+  (editor-show-buffer! ed "*Buffers*"
+                       (string-join (cons (format "~a buffer~a" (length rows)
+                                                  (if (= 1 (length rows)) "" "s"))
+                                          rows)
+                                    "\n"))
+  (editor-echo ed (format "~a buffers" (length rows))))
+
 (define-command find-file (ed arg) "Open a file."
   (editor-minibuffer-start! ed "Find file: "
                             (lambda (ed text) (unless (string=? text "") (editor-open-file! ed text)))
@@ -749,6 +814,7 @@
     delete-char kill-line yank kill-region copy-region set-mark keyboard-quit
     undo redo save-buffer write-file find-file switch-buffer kill-buffer quit-editor
     yank-pop git-status git-diff-buffer
+    open-at-point revert-buffer list-buffers
     search replace execute-command describe-command toggle-line-numbers save-and-quit
     search-backward goto-line beginning-of-buffer end-of-buffer
     project-search next-error previous-error

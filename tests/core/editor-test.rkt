@@ -183,6 +183,53 @@
  (check-equal? (text ed) "a b"))
 
 (test-case
+ "revert-buffer reloads the file and clears the modified flag"
+ (define path (make-temporary-file "burin-revert-~a.txt"))
+ (call-with-output-file path #:exists 'truncate (lambda (out) (display "one\ntwo\n" out)))
+ (define ed (make-burin-editor (make-buffer "gone" #:name "r.txt" #:path path)))
+ (buffer-insert! (editor-current-buffer ed) 0 0 "edit ")
+ (check-true (buffer-modified? (editor-current-buffer ed)))
+ (run-command ed 'revert-buffer)
+ (check-equal? (text ed) "one\ntwo\n")
+ (check-false (buffer-modified? (editor-current-buffer ed))))
+
+(test-case
+ "open-at-point follows a search result line"
+ (define dir (make-temporary-file "burin-open-~a" 'directory))
+ (define file (build-path dir "hit.txt"))
+ (call-with-output-file file #:exists 'truncate
+   (lambda (out) (display "a\nb\nneedle\n" out)))
+ (define ed (new-ed "hit.txt:3: needle"))
+ (editor-option-set! ed 'search-root dir)
+ (run-command ed 'open-at-point)
+ (check-equal? (buffer-name (editor-current-buffer ed)) "hit.txt")
+ (check-equal? (line ed) 2))
+
+(test-case
+ "open-at-point follows a git status line, and says so otherwise"
+ (define dir (make-temporary-file "burin-open-git-~a" 'directory))
+ (define file (build-path dir "changed.txt"))
+ (call-with-output-file file #:exists 'truncate (lambda (out) (display "x" out)))
+ (define ed (new-ed " M changed.txt"))
+ (editor-option-set! ed 'search-root dir)
+ (run-command ed 'open-at-point)
+ (check-equal? (buffer-name (editor-current-buffer ed)) "changed.txt")
+ (define quiet (new-ed "nothing to see"))
+ (run-command quiet 'open-at-point)
+ (check-true (string-contains? (editor-last-message quiet) "No file")))
+
+(test-case
+ "list-buffers names every buffer once"
+ (define ed (new-ed ""))
+ (run-command ed 'list-buffers)
+ (check-equal? (buffer-name (editor-current-buffer ed)) "*Buffers*")
+ (check-true (string-contains? (text ed) "test"))
+ (run-command ed 'list-buffers)
+ (check-equal? (length (filter (lambda (b) (string=? (buffer-name b) "*Buffers*"))
+                                (editor-buffers ed)))
+               1))
+
+(test-case
  "M-y rotates the kill ring"
  (define ed (new-ed ""))
  (editor-kill! ed "one")
