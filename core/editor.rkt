@@ -1,0 +1,467 @@
+﻿#lang racket/base
+;; The command layer: key dispatch, files, buffers, the minibuffer and the
+;; ex commands. This is what the app and the tests drive.
+
+(provide make-burin-editor
+         editor-current-buffer
+         editor-key!
+         editor-key-string!
+         editor-run!
+         editor-open-file!
+         editor-save!
+         editor-save-as!
+         editor-quit!
+         editor-execute-ex!
+         editor-switch-buffer!
+         editor-kill-buffer!
+         editor-buffers
+         editor-buffer-name
+         editor-mode-label
+         editor-goto-position!
+         editor-replace-all!
+         editor-last-message
+         editor-pending-keys
+         editor-run-hook!
+
+         ;; commands usable by plugins and tests
+         core-commands
+         emacs-keymap
+         global-keymap
+         normal-keymap)
+
+(require racket/file
+         racket/list
+         racket/path
+         racket/string
+         "buffer.rkt"
+         "commands.rkt"
+         "keys.rkt"
+         "keymap.rkt"
+         "modal.rkt"
+         "modes.rkt"
+         "state.rkt")
+
+(define (buf ed) (editor-current-buffer ed))
+
+;; ---------------- buffers and files ----------------
+
+(define (buffer-display-name b)
+  (define p (buffer-path b))
+  (if p (path->string (file-name-from-path p)) (buffer-name b)))
+
+(define (editor-buffer-name ed) (buffer-display-name (buf ed)))
+
+(define (editor-last-message ed) (editor-msg ed))
+(define (editor-pending-keys ed) (reverse (editor-keys ed)))
+
+(define (editor-mode-label ed)
+  (define m (editor-option-ref ed 'major-mode fundamental-mode))
+  (cond [(major-mode? m) (major-mode-label m)]
+        [else (format "~a" m)]))
+
+(define (dedupe-name ed name)
+  (define taken (for/list ([b (in-list (editor-buffers ed))]) (buffer-display-name b)))
+  (if (not (member name taken))
+      name
+      (let loop ([n 2])
+        (define candidate (format "~a<~a>" name n))
+        (if (member candidate taken) (loop (add1 n)) candidate))))
+
+(define (editor-add-buffer! ed b)
+  (set-editor-buffers! ed (cons b (editor-buffers ed)))
+  (set-editor-cur! ed b)
+  (editor-option-set! ed 'major-mode (mode-for-path (buffer-path b)))
+  b)
+
+(define (editor-open-file! ed path)
+  (define p (path->complete-path path))
+  (define existing (for/first ([b (in-list (editor-buffers ed))]
+                               #:when (and (buffer-path b) (equal? (buffer-path b) p)))
+                    b))
+  (cond
+    [existing (set-editor-cur! ed existing)
+              (editor-option-set! ed 'major-mode (mode-for-path p))
+              existing]
+    [else
+     (define text (if (file-exists? p) (file->string p) ""))
+     (define b (make-buffer text #:name (path->string (file-name-from-path p)) #:path p))
+     (editor-add-buffer! ed b)
+     (editor-echo ed (format "~a~a" (if (file-exists? p) "Opened " "New file ") p))
+     b]))
+
+(define (editor-save! ed [path #f])
+  (define b (buf ed))
+  (define target (or path (buffer-path b)))
+  (cond
+    [(not target)
+     (editor-minibuffer-start!
+      ed "Write file: "
+      (lambda (ed text)
+        (unless (string=? text "")
+          (editor-save! ed (path->complete-path text))))
+      'read "")]
+    [else
+     (define p (path->complete-path target))
+     (make-parent-directory* p)
+     (call-with-output-file p
+       (lambda (o) (display (buffer-text b) o))
+       #:exists 'truncate)
+     (buffer-path-set! b p)
+     (set-buffer-modified?! b #f)
+     (editor-run-hook! ed 'after-save b)
+     (editor-echo ed (format "Wrote ~a (~a lines)" (path->string p) (buffer-line-count b)))
+     #t]))
+
+(define (editor-save-as! ed)
+  (editor-minibuffer-start!
+   ed "Write file: "
+   (lambda (ed text) (unless (string=? text "") (editor-save! ed (path->complete-path text))))
+   'read (if (buffer-path (buf ed)) (path->string (buffer-path (buf ed))) "")))
+
+(define (editor-quit! ed [force? #f])
+  (define dirty (for/list ([b (in-list (editor-buffers ed))] #:when (buffer-modified? b)) b))
+  (cond
+    [(and (pair? dirty) (not force?))
+     (editor-echo ed "Unsaved buffers; use :q! to discard or :w to save")]
+    [else
+     (define quit (editor-option-ref ed 'quit-handler #f))
+     (if quit (quit) (editor-echo ed "Quit requested"))]))
+
+(define (editor-switch-buffer! ed [name #f])
+  (cond
+    [(not name)
+     (editor-minibuffer-start!
+      ed "Switch to buffer: "
+      (lambda (ed text)
+        (define hit (for/first ([b (in-list (editor-buffers ed))]
+                                #:when (string=? (buffer-display-name b) text))
+                      b))
+        (if hit
+            (begin (set-editor-cur! ed hit)
+                   (editor-option-set! ed 'major-mode (mode-for-path (buffer-path hit)))
+                   (editor-echo ed (format "Switched to ~a" text)))
+            (editor-echo ed (format "No buffer named ~a" text))))
+      'read "")]
+    [else
+     (define hit (for/first ([b (in-list (editor-buffers ed))]
+                             #:when (string=? (buffer-display-name b) name))
+                   b))
+     (when hit (set-editor-cur! ed hit) (editor-option-set! ed 'major-mode (mode-for-path (buffer-path hit))))]))
+
+(define (editor-kill-buffer! ed [name #f])
+  (define target (or name (buffer-display-name (buf ed))))
+  (define b (for/first ([x (in-list (editor-buffers ed))]
+                        #:when (string=? (buffer-display-name x) target))
+              x))
+  (cond
+    [(not b) (editor-echo ed (format "No buffer named ~a" target))]
+    [(buffer-modified? b) (editor-echo ed (format "~a has unsaved changes" target))]
+    [else
+     (define rest (remove b (editor-buffers ed)))
+     (set-editor-buffers! ed rest)
+     (cond
+       [(equal? b (editor-cur ed))
+        (if (pair? rest)
+            (begin (set-editor-cur! ed (car rest))
+                   (editor-option-set! ed 'major-mode (mode-for-path (buffer-path (car rest)))))
+            (editor-add-buffer! ed (make-buffer "" #:name (editor-scratch-name ed))))]
+       [else (void)])
+     (editor-echo ed (format "Killed ~a" target))]))
+
+;; ---------------- positions and editing commands ----------------
+
+(define (editor-goto-position! ed line col)
+  (buffer-point-set! (buf ed) line col))
+
+(define (editor-replace-all! ed from to)
+  ;; Literal replacement over the whole buffer, as one undo unit.
+  (define b (buf ed))
+  (define text (buffer-text b))
+  (define occurrences (let loop ([i 0] [n 0])
+                        (cond [(> (+ i (string-length from)) (string-length text)) n]
+                              [(string=? (substring text i (+ i (string-length from))) from) (loop (+ i (string-length from)) (add1 n))]
+                              [else (loop (add1 i) n)])))
+  (when (positive? occurrences)
+    (define replaced
+      (let loop ([i 0] [acc '()])
+        (cond [(> (+ i (string-length from)) (string-length text))
+               (string-join (reverse (cons (substring text i) acc)) "")]
+              [(string=? (substring text i (+ i (string-length from))) from)
+               (loop (+ i (string-length from)) (cons to acc))]
+              [else (loop (add1 i) (cons (substring text i (add1 i)) acc))])))
+    (buffer-group b 'replace
+                  (lambda ()
+                    (buffer-delete-region! b (cons 0 0)
+                                           (cons (sub1 (buffer-line-count b))
+                                                 (buffer-line-length b (sub1 (buffer-line-count b)))))
+                    (buffer-insert! b 0 0 replaced))))
+  occurrences)
+
+;; ---------------- keymaps ----------------
+
+(define global-keymap
+  (make-keymap
+   'global
+   (list
+    (cons 'C-x (make-keymap
+                'C-x
+                (list (cons 'C-s 'save-buffer)
+                      (cons 'C-w 'write-file)
+                      (cons 'C-c 'quit-editor)
+                      (cons 'C-f 'find-file)
+                      (cons 'b 'switch-buffer)
+                      (cons 'k 'kill-buffer)
+                      (cons 'u 'undo)
+                      (cons 'C-f 'find-file))))
+    (cons 'C-a 'beginning-of-line)
+    (cons 'C-e 'end-of-line)
+    (cons 'C-b 'backward-char)
+    (cons 'C-f 'forward-char)
+    (cons 'C-n 'next-line)
+    (cons 'C-p 'previous-line)
+    (cons 'C-d 'delete-char)
+    (cons 'C-k 'kill-line)
+    (cons 'C-y 'yank)
+    (cons 'C-w 'kill-region)
+    (cons 'M-w 'copy-region)
+    (cons 'C-space 'set-mark)
+    (cons 'C-g 'keyboard-quit)
+    (cons 'M-x 'execute-command)
+    (cons 'C-_ 'undo)
+    (cons 'C-s 'search)
+    (cons 'M-% 'replace)
+    (cons 'C-h (make-keymap 'C-h (list (cons 'f 'describe-command)))))))
+
+;; Vim mode needs no keymap of its own: the grammar is the keymap. These bind
+;; the few commands a modal user still reaches by name.
+(define normal-keymap (make-keymap 'normal '()))
+
+(define (emacs-keymap)
+  (make-keymap 'emacs
+               (list (cons 'C-x (make-keymap 'C-x
+                                             (list (cons 'C-s 'save-buffer)
+                                                   (cons 'C-c 'quit-editor))))
+                     (cons 'M-x 'execute-command))))
+
+;; ---------------- commands ----------------
+
+(define (with-buffer ed f)
+  (f (buf ed)))
+
+(define-command beginning-of-line (ed arg) "Move to the first column."
+  (buffer-point-set! (buf ed) (buffer-point-line (buf ed)) 0))
+
+(define-command end-of-line (ed arg) "Move past the last character of the line."
+  (define b (buf ed))
+  (buffer-point-set! b (buffer-point-line b) (buffer-line-length b (buffer-point-line b))))
+
+(define-command backward-char (ed arg) "Move one character left."
+  (define b (buf ed))
+  (cond [(> (buffer-point-col b) 0) (buffer-point-set! b (buffer-point-line b) (sub1 (buffer-point-col b)))]
+        [(> (buffer-point-line b) 0) (buffer-goto-line-end! b (sub1 (buffer-point-line b)))]
+        [else (void)]))
+
+(define-command forward-char (ed arg) "Move one character right."
+  (define b (buf ed))
+  (cond [(< (buffer-point-col b) (buffer-line-length b (buffer-point-line b)))
+         (buffer-point-set! b (buffer-point-line b) (add1 (buffer-point-col b)))]
+        [(< (buffer-point-line b) (sub1 (buffer-line-count b))) (buffer-point-set! b (add1 (buffer-point-line b)) 0)]
+        [else (void)]))
+
+(define-command next-line (ed arg) "Move one line down."
+  (define b (buf ed))
+  (buffer-point-set! b (min (sub1 (buffer-line-count b)) (add1 (buffer-point-line b))) (buffer-point-col b)))
+
+(define-command previous-line (ed arg) "Move one line up."
+  (define b (buf ed))
+  (buffer-point-set! b (max 0 (sub1 (buffer-point-line b))) (buffer-point-col b)))
+
+(define-command delete-char (ed arg) "Delete the character after point."
+  (delete-char-at-point! ed))
+
+(define-command kill-line (ed arg) "Kill from point to the end of the line."
+  (define b (buf ed))
+  (define line (buffer-point-line b))
+  (define from (buffer-point-col b))
+  (define to (buffer-line-length b line))
+  (editor-kill! ed (buffer-text-range b (buffer-position->index b (cons line from))
+                                      (buffer-position->index b (cons line to))))
+  (buffer-delete! b line from (- to from)))
+
+(define-command yank (ed arg) "Paste the most recent kill."
+  (define b (buf ed))
+  (define text (editor-kill-ring-head ed))
+  (when text
+    (buffer-group b 'insert
+                  (lambda ()
+                    (define p (buffer-point b))
+                    (buffer-insert! b (car p) (cdr p) text)))))
+
+(define-command kill-region (ed arg) "Kill the active region."
+  (define b (buf ed))
+  (define r (buffer-region b))
+  (cond
+    [r (editor-kill! ed (range-text b (car r) (cdr r)))
+        (buffer-delete-region! b (car r) (cdr r))
+        (buffer-mark-clear! b)]
+    [else (editor-echo ed "No active region")]))
+
+(define-command copy-region (ed arg) "Copy the active region to the kill ring."
+  (define b (buf ed))
+  (define r (buffer-region b))
+  (cond
+    [r (editor-kill! ed (range-text b (car r) (cdr r)))
+        (buffer-mark-clear! b)
+        (editor-echo ed "Copied")]
+    [else (editor-echo ed "No active region")]))
+
+(define-command set-mark (ed arg) "Start a region at point."
+  (define b (buf ed))
+  (buffer-mark-set! b (buffer-point-line b) (buffer-point-col b))
+  (editor-echo ed "Mark set"))
+
+(define-command keyboard-quit (ed arg) "Cancel the current operation."
+  (editor-clear-pending! ed)
+  (buffer-mark-clear! (buf ed))
+  (when (editor-mini-active? ed) (editor-minibuffer-cancel! ed))
+  (editor-echo ed "Quit"))
+
+(define-command undo (ed arg) "Undo the last change."
+  (buffer-undo! (buf ed)))
+
+(define-command redo (ed arg) "Redo the last undone change."
+  (buffer-redo! (buf ed)))
+
+(define-command save-buffer (ed arg) "Save the current buffer."
+  (editor-save! ed))
+
+(define-command write-file (ed arg) "Save the current buffer under a new name."
+  (editor-save-as! ed))
+
+(define-command find-file (ed arg) "Open a file."
+  (editor-minibuffer-start! ed "Find file: "
+                            (lambda (ed text) (unless (string=? text "") (editor-open-file! ed text)))
+                            'read ""))
+
+(define-command switch-buffer (ed arg) "Switch to another buffer."
+  (editor-switch-buffer! ed))
+
+(define-command kill-buffer (ed arg) "Close the current buffer."
+  (editor-kill-buffer! ed))
+
+(define-command quit-editor (ed arg) "Quit Burin."
+  (editor-quit! ed))
+
+(define-command search (ed arg) "Search forward."
+  (editor-minibuffer-start! ed "/" (lambda (ed text)
+                                     (editor-option-set! ed 'search text)
+                                     (search-forward! ed text)) 'search ""))
+
+(define-command replace (ed arg) "Replace every literal occurrence."
+  (editor-minibuffer-start!
+   ed "Replace: " (lambda (ed from)
+                    (unless (string=? from "")
+                      (editor-minibuffer-start!
+                       ed (format "Replace ~a with: " from)
+                       (lambda (ed to)
+                         (define n (editor-replace-all! ed from to))
+                         (editor-echo ed (format "Replaced ~a occurrence~a" n (if (= n 1) "" "s"))))
+                       'read "")))
+   'read ""))
+
+(define-command execute-command (ed arg) "Run a command by name."
+  (editor-minibuffer-start!
+   ed "M-x " (lambda (ed text)
+               (define name (string->symbol text))
+               (cond [(command-exists? name) (run-command ed name)
+                      (editor-echo ed (format "~a" name))]
+                     [else (editor-echo ed (format "No command named ~a" text))]))
+   'read ""))
+
+(define-command describe-command (ed arg) "Show a command's documentation."
+  (editor-minibuffer-start!
+   ed "Describe command: " (lambda (ed text)
+                             (define d (command-doc (string->symbol text)))
+                             (editor-echo ed (or d (format "No command named ~a" text))))
+   'read ""))
+
+(define-command toggle-line-numbers (ed arg) "Show or hide line numbers."
+  (editor-option-set! ed 'line-numbers? (not (editor-option-ref ed 'line-numbers? #f))))
+
+(define-command save-and-quit (ed arg) "Save and quit."
+  (when (editor-save! ed) (editor-quit! ed)))
+
+(define core-commands
+  '(beginning-of-line end-of-line backward-char forward-char next-line previous-line
+    delete-char kill-line yank kill-region copy-region set-mark keyboard-quit
+    undo redo save-buffer write-file find-file switch-buffer kill-buffer quit-editor
+    search replace execute-command describe-command toggle-line-numbers save-and-quit))
+
+;; ---------------- ex commands ----------------
+
+(define (editor-execute-ex! ed text)
+  (define trimmed (string-trim text))
+  (cond
+    [(string=? trimmed "") (void)]
+    [(regexp-match #rx"^[0-9]+$" trimmed) (goto-line! ed (string->number trimmed))]
+    [(regexp-match #rx"^w$" trimmed) (editor-save! ed)]
+    [(regexp-match #rx"^w (.+)$" trimmed)
+     => (lambda (m) (editor-save! ed (path->complete-path (string-trim (cadr m)))))]
+    [(regexp-match #rx"^wq$" trimmed) (when (editor-save! ed) (editor-quit! ed))]
+    [(regexp-match #rx"^q!$" trimmed) (editor-quit! ed #t)]
+    [(regexp-match #rx"^q$" trimmed) (editor-quit! ed)]
+    [(regexp-match #rx"^x$" trimmed) (when (editor-save! ed) (editor-quit! ed))]
+    [(regexp-match #rx"^e (.+)$" trimmed) => (lambda (m) (editor-open-file! ed (string-trim (cadr m))))]
+    [(regexp-match #rx"^set nu$" trimmed) (editor-option-set! ed 'line-numbers? #t)]
+    [(regexp-match #rx"^set nonu$" trimmed) (editor-option-set! ed 'line-numbers? #f)]
+    [(regexp-match #rx"^set ts=([0-9]+)$" trimmed)
+     => (lambda (m) (editor-option-set! ed 'tab-width (string->number (cadr m))))]
+    [(regexp-match #rx"^%s/([^/]*)/([^/]*)/g$" trimmed)
+     => (lambda (m)
+          (define n (editor-replace-all! ed (cadr m) (caddr m)))
+          (editor-echo ed (format "Replaced ~a occurrence~a" n (if (= n 1) "" "s"))))]
+    [else (editor-echo ed (format "Not a command: ~a" text))]))
+
+;; ---------------- key dispatch ----------------
+
+(define (keymaps-for ed)
+  (cons global-keymap (editor-keymaps ed)))
+
+(define (editor-run! ed name)
+  (set-editor-last-cmd! ed name)
+  (run-command ed name))
+
+(define (editor-key! ed k)
+  (define spec (key-event-spec k))
+  (cond
+    [(editor-mini-active? ed) (vim-key! ed k)]
+    [else
+     (define pending (reverse (editor-keys ed)))
+     (define seq (append pending (list spec)))
+     (define target (keymaps-lookup (keymaps-for ed) seq))
+     (cond
+       [(eq? target 'prefix)
+        (set-editor-keys! ed (reverse seq))]
+       [(symbol? target)
+        (editor-clear-pending! ed)
+        (editor-run! ed target)]
+       [else
+        (editor-clear-pending! ed)
+        ;; Not a keymap binding: the modal grammar gets it.
+        (vim-key! ed k)])]))
+
+(define (editor-key-string! ed str)
+  ;; Test and script entry point: "C-x C-s", "dd", "ihello<escape>".
+  (editor-key! ed (parse-key str)))
+
+;; ---------------- construction ----------------
+
+(define (make-burin-editor [buf (make-buffer "" #:name "*scratch*")] #:width [w 100] #:height [h 30])
+  (define ed (make-editor buf #:width w #:height h))
+  (editor-option-set! ed 'major-mode (mode-for-path (buffer-path buf)))
+  (set-ex-command! (lambda (ed text) (editor-execute-ex! ed text)))
+  (editor-hook-add! ed 'after-init void)
+  (editor-echo ed "")
+  ed)
+
+

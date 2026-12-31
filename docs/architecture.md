@@ -1,6 +1,8 @@
 # Architecture
 
-Status: proposed, pending the latency result (see README).
+Status: the core is implemented (`core/`, tests in `tests/core`). The frame
+grid and the plugin registry are as described here; see `docs/plugins.md` for
+the extension contract.
 
 ## Model
 
@@ -49,6 +51,13 @@ which render as SVG or HTML instead of `racket/gui` snips.
 
 ## Open questions
 
-- Frame encoding for the renderer (compact text or binary).
 - IME composition in the grid model.
 - Windows host loop latency: see the Glaze issue linked in the README.
+
+## Frame encoding
+
+Decided: the core renders a grid of cells and sends runs, not cells. A run is
+`{y, x, text, attr}` in JSON, and each keystroke sends only the runs that
+changed plus the cursor. A plain line is one run, so the bridge cost tracks the
+number of changed stretches, not the screen size. The cursor, the mode line and
+the echo area are part of the same grid.

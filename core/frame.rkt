@@ -1,0 +1,219 @@
+﻿#lang racket/base
+;; The frame: a grid of cells the page renders and nothing else.
+;;
+;; The core owns the screen the way a terminal program does. Each keystroke
+;; renders a full grid here and the diff against the previous grid goes over
+;; the bridge, so the page never decides layout, scrolling or widths. That is
+;; what keeps the three platforms identical and what makes CJK and emoji
+;; widths the core's problem instead of the browser's.
+
+(provide make-screen
+         screen-width
+         screen-height
+         screen-clear!
+         screen-put! 
+         screen-put-text!
+         screen-cell
+         screen-runs
+         screen-diff
+         (struct-out run)
+         render-screen
+         render-frame
+         run->jsexpr)
+
+(require racket/list
+         racket/vector
+         "buffer.rkt"
+         "modes.rkt"
+         "state.rkt"
+         "width.rkt")
+
+;; ---- grid ----
+
+(struct screen (width height rows) #:mutable)
+
+(define (make-screen w h)
+  (define rows (for/vector ([i (in-range h)]) (make-vector w (cons #\space 'default))))
+  (screen w h rows))
+
+(define (screen-clear! s [attr 'default])
+  (define w (screen-width s))
+  (for ([row (in-vector (screen-rows s))])
+    (vector-fill! row (cons #\space attr))))
+
+(define (screen-put! s y x ch attr)
+  ;; A double-width character occupies two cells; the second is a filler so
+  ;; later writes cannot land in the middle of it.
+  (define w (screen-width s))
+  (when (and (>= y 0) (< y (screen-height s)) (>= x 0) (< x w))
+    (define row (vector-ref (screen-rows s) y))
+    (vector-set! row x (cons ch attr))
+    (define cw (char-width ch))
+    (when (and (= cw 2) (< (add1 x) w))
+      (vector-set! row (add1 x) (cons #\nul attr)))))
+
+(define (screen-cell s y x)
+  (cond
+    [(or (< y 0) (>= y (screen-height s)) (< x 0) (>= x (screen-width s))) (cons #\space 'default)]
+    [else (vector-ref (vector-ref (screen-rows s) y) x)]))
+
+(define (screen-put-text! s y x text attr)
+  ;; Writes text cell by cell and returns the next free column.
+  (let loop ([i 0] [col x])
+    (cond
+      [(>= i (string-length text)) col]
+      [(char=? (string-ref text i) #\tab)
+       (define stop (* 8 (add1 (quotient col 8))))
+       (let tab ([c col])
+         (if (< c stop)
+             (begin (screen-put! s y c #\space attr) (tab (add1 c)))
+             (loop (add1 i) stop)))]
+      [else
+       (define ch (string-ref text i))
+       (screen-put! s y col ch attr)
+       (loop (add1 i) (+ col (char-width ch)))])))
+
+;; ---- runs ----
+;;
+;; A run is a horizontal stretch of cells with one attribute. The page gets
+;; runs, not cells: a line of plain text is one run, not eighty.
+
+(struct run (y x text attr)
+  #:transparent
+  #:methods gen:custom-write
+  [(define (write-proc r port mode)
+     (fprintf port "#<run ~a:~a ~s>" (run-y r) (run-x r) (run-text r)))])
+
+(define (screen-runs s)
+  (define w (screen-width s))
+  (define out '())
+  (for ([y (in-range (screen-height s))])
+    (define row (vector-ref (screen-rows s) y))
+    (define start #f)
+    (define text "")
+    (define attr #f)
+    (define (flush!)
+      (when start
+        (set! out (cons (run y start text attr) out))))
+    (let loop ([x 0])
+      (cond
+        [(>= x w) (flush!)]
+        [else
+         (define ch (car (vector-ref row x)))
+         (define a (cdr (vector-ref row x)))
+         (cond
+           [(char=? ch #\nul) (loop (add1 x))]
+           [(and start (eq? a attr))
+            (set! text (string-append text (string ch)))
+            (loop (+ x (max 1 (char-width ch))))]
+           [else
+            (flush!)
+            (set! start x)
+            (set! text (string ch))
+            (set! attr a)
+            (loop (+ x (max 1 (char-width ch))))])])))
+  (reverse out))
+
+(define (screen-diff prev cur)
+  ;; Runs that changed, ordered by row then column. A cell that only moved its
+  ;; attribute changes text too, because the page repaints the whole run.
+  (define before (make-hash))
+  (for ([r (in-list (screen-runs prev))])
+    (hash-set! before (cons (run-y r) (run-x r)) r))
+  (for/list ([r (in-list (screen-runs cur))]
+             #:unless (equal? (hash-ref before (cons (run-y r) (run-x r)) #f)
+                              (run-cons (run-y r) (run-x r) (run-text r) (run-attr r))))
+    r))
+
+(define (run-cons y x text attr) (run y x text attr))
+
+;; ---- rendering the editor state ----
+
+(define (digit-count n) (string-length (number->string (max 1 n))))
+
+(define (render-screen ed [prev #f])
+  ;; Builds the full grid for the current editor state. `prev` only decides
+  ;; the size, so a resize repaints everything.
+  (define w (editor-width ed))
+  (define h (editor-height ed))
+  (define s (make-screen w h))
+  (define b (editor-current-buffer ed))
+  (define text-h (max 1 (- h 2)))           ; mode line and echo line
+  (define numbers? (and (editor-option-ref ed 'line-numbers? #f) #t))
+  (define gutter (if numbers? (+ 2 (digit-count (buffer-line-count b))) 0))
+  (define top (editor-top ed))
+  (define cursor (buffer-point b))
+  (define cur-line (car cursor))
+  (define cur-col (cdr cursor))
+
+  (for ([y (in-range text-h)])
+    (define line (+ top y))
+    (cond
+      [(< line (buffer-line-count b))
+       (define raw (buffer-line b line))
+       (when numbers?
+         (define label (number->string (add1 line)))
+         (screen-put-text! s y (- gutter 2 (string-length label)) label 'gutter))
+       (screen-put-text! s y gutter raw 'default)
+       (define visual-col
+         (for/fold ([c gutter]) ([i (in-range 0 (min cur-col (string-length raw)))])
+           (if (char=? (string-ref raw i) #\tab)
+               (* 8 (add1 (quotient c 8)))
+               (+ c (char-width (string-ref raw i))))))
+       (when (= line cur-line)
+         (define ch (if (< cur-col (string-length raw)) (string-ref raw cur-col) #\space))
+         ;; A tab is already painted as spaces; the cursor must not repaint it
+         ;; as a control character.
+         (screen-put! s y visual-col (if (char=? ch #\tab) #\space ch) 'cursor))]
+      [else
+       (when numbers? (screen-put-text! s y 0 "~" 'gutter))]))
+
+  ;; Mode line: name, mode, modified marker, position.
+  (define name (buffer-display-name* b))
+  (define mode (or (and (editor-option-ref ed 'major-mode #f)
+                        (let ([m (editor-option-ref ed 'major-mode #f)])
+                          (and m (major-mode-label* m))))
+                   "Fundamental"))
+  (define mod (if (buffer-modified? b) " *" " -"))
+  (define pos (format " ~a:~a " (add1 cur-line) (add1 cur-col)))
+  (define status (string-append " " name "  " mode mod " " (if (buffer-path b) (path->string (buffer-path b)) "[no file]") pos))
+  (screen-put-text! s (- h 2) 0 status 'mode-line)
+  (for ([x (in-range (string-length status) w)]) (screen-put! s (- h 2) x #\space 'mode-line))
+
+  ;; Echo area or minibuffer.
+  (define echo
+    (cond
+      [(editor-mini-active? ed) (string-append (or (and (editor-mini ed) (minibuffer-prompt (editor-mini ed))) "") (editor-mini-text ed))]
+      [(and (editor-msg ed) (not (string=? (editor-msg ed) ""))) (editor-msg ed)]
+      [else ""]))
+  (screen-put-text! s (sub1 h) 0 echo 'echo)
+  s)
+
+;; Small shims so frame.rkt does not need editor.rkt (which requires it for
+;; the CLI): the caller passes the accessors it already has.
+(define (buffer-display-name* b)
+  (or (and (buffer-path b) (path->string (buffer-path b))) (buffer-name b)))
+
+(define (major-mode-label* m) (major-mode-label m))
+
+(define (render-frame ed [prev #f])
+  (hasheq 'width (editor-width ed)
+          'height (editor-height ed)
+          'cursor (hasheq 'line (car (buffer-point (editor-current-buffer ed)))
+                          'col (cdr (buffer-point (editor-current-buffer ed)))
+                          'mode (symbol->string (vim-state-mode (editor-vim ed))))
+          'runs (for/list ([r (in-list (frame-runs prev (render-screen ed)))])
+                  (run->jsexpr r))))
+
+(define (frame-runs prev cur)
+  ;; The first frame has nothing to compare against.
+  (if prev (screen-diff prev cur) (screen-runs cur)))
+
+(define (run->jsexpr r)
+  (hasheq 'y (run-y r) 'x (run-x r) 'text (run-text r) 'attr (symbol->string (run-attr r))))
+
+
+
+
+
+
