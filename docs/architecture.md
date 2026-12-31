@@ -107,6 +107,20 @@ supplies candidates by minibuffer *kind* — `command` for `M-x`, `buffer` for
 `C-x b`, `file` for `C-x C-f`, `ex` for `:` — so one key completes every prompt
 and a new prompt only has to name its kind.
 
+## Searching
+
+`/` and `?` are incremental: point moves on every keystroke and ESC puts it
+back where the search began, which needs two hooks below the command layer
+(`minibuffer-change-hook`, `minibuffer-cancel-hook`) because the minibuffer
+changes and cancels in `modal.rkt`. Accepting a search that already sits on a
+match step past it, so `/` keeps Vim's meaning of "the next one".
+
+`M-x project-search` shells out to ripgrep and turns its output into a
+`*Search*` buffer plus a list of positions; `M-g n` and `M-g p` walk that list.
+`core/search.rkt` holds the parsing and the position arithmetic, so the jump
+logic has tests that need no filesystem. ripgrep is a dependency of that one
+command, not of the editor: without `rg` on PATH the command says so.
+
 ## Testing
 
 | Layer | Test | Runs in |
