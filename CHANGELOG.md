@@ -8,6 +8,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/) and
 
 ### Added
 
+- `M-x open-at-point` follows the file named on the current line, so a line in
+  `*Search*` (`path:line: text`) or `*Git*` (` M path`) is a place you can go.
+- `M-x revert-buffer` reloads the current file from disk, and `M-x list-buffers`
+  lists every open buffer with its name, state and file.
 - Git without reimplementing git: `M-x git-status` lists the working tree in
   `*Git*`, `M-x git-diff-buffer` shows the current file's diff in `*Diff*`.
 - `M-y` rotates the kill ring: the last yank is replaced by the kill before it,
