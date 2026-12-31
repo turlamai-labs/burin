@@ -26,6 +26,9 @@
          "core/buffer.rkt"
          "core/editor.rkt"
          "core/frame.rkt"
+         "core/plugin.rkt"
+         "core/plugin-loader.rkt"
+         "core/settings.rkt"
          "core/state.rkt")
 
 (define-runtime-path public "public")
@@ -57,10 +60,23 @@
   (unless (unbox editor-box)
     (define ed (make-burin-editor (make-buffer welcome #:name "*scratch*")
                                   #:width 100 #:height 30))
+    ;; Settings first, so an init file can add plugin directories; discovery
+    ;; after, since it only reads manifests; then the lazy-command hook, so a
+    ;; plugin command works the first time someone asks for it.
+    (load-init! ed)
+    (discover-plugins! (plugin-dirs))
+    (plugin-install-hooks!)
     (define file (getenv "BURIN_FILE"))
     (when (and file (not (string=? file "")))
       (with-handlers ([exn:fail? (lambda (e) (editor-echo ed (exn-message e)))])
         (editor-open-file! ed (path->complete-path file))))
+    ;; A plugin that failed to arrive is worth one line in the echo area, not a
+    ;; dialog: the editor works either way.
+    (define errors (plugin-load-errors))
+    (unless (null? errors)
+      (editor-echo ed (format "~a plugin error~a: ~a"
+                              (length errors) (if (= 1 (length errors)) "" "s")
+                              (string-join (map cdr errors) "; "))))
     (set-box! editor-box ed))
   (unbox editor-box))
 

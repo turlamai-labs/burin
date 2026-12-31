@@ -14,6 +14,7 @@
 
 (provide (struct-out key-event)
          parse-key
+         parse-key-sequence
          key->string
          named-keys
          key-printable?
@@ -24,6 +25,12 @@
   ;; spec: symbol such as 'a 'C-a 'M-x 'escape
   ;; text: the string the key would insert, "" for non-printing keys
   #:transparent)
+
+(define (parse-key-sequence str)
+  ;; "C-x C-f" -> '(C-x C-f). Space separates keys; write "space" for a space
+  ;; key, so a binding never depends on accidental whitespace.
+  (for/list ([piece (in-list (string-split str))])
+    (key-event-spec (parse-key piece))))
 
 (define named-keys
   '(escape return tab space backspace delete insert

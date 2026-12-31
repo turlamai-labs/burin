@@ -12,6 +12,7 @@
          find-command
          all-commands
          command-exists?
+         command-activate-hook
          run-command
          command-doc
          commands-by-owner
@@ -22,6 +23,11 @@
 (struct command (name proc documentation owner) #:transparent)
 
 (define command-table (make-hasheq))
+
+;; A command may belong to a plugin that has not run yet: the registry asks the
+;; loader to make its owner live before the call. Core commands have no owner
+;; to wake, so the hook stays quiet unless a plugin claims the name.
+(define command-activate-hook (make-parameter #f))
 
 (define (register-command! c)
   (hash-set! command-table (command-name c) c)
@@ -47,6 +53,8 @@
   (filter (lambda (c) (eq? (command-owner c) owner)) (all-commands)))
 
 (define (run-command ed name [arg #f])
+  (define hook (command-activate-hook))
+  (when (and hook (not (find-command name))) (hook name))
   (define c (find-command name))
   (cond
     [c ((command-proc c) ed arg)]
