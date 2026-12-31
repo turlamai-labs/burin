@@ -17,7 +17,7 @@
 
 (define (keys! ed . ks)
   (for ([k (in-list ks)]) (editor-key-string! ed k))
-  ed)
+  (void))
 
 (define (text ed) (buffer-text (editor-current-buffer ed)))
 (define (point ed) (buffer-point (editor-current-buffer ed)))
@@ -181,7 +181,70 @@
  (check-equal? (text ed) "a b"))
 
 (test-case
- "TAB in M-x completes a command name and its documentation"
+ "incremental search moves point while the pattern is typed"
+ (define ed (new-ed "alpha beta alpha"))
+ (keys! ed "slash")
+ (keys! ed "b")
+ (check-equal? (col ed) 6)
+ (keys! ed "e" "t")
+ (check-equal? (col ed) 6)
+ (keys! ed "a")
+ ;; "beta" is the match; the caret sits at its start, not past it.
+ (check-equal? (col ed) 6)
+ (keys! ed "return"))
+
+(test-case
+ "escape during incremental search puts point back"
+ (define ed (new-ed "alpha beta"))
+ (keys! ed "slash" "b" "e" "escape")
+ (check-equal? (col ed) 0))
+
+(test-case
+ "goto-line and the buffer ends"
+ (define ed (new-ed "a\nb\nc\nd"))
+ (keys! ed "M-g" "g")
+ (keys! ed "3" "return")
+ (check-equal? (line ed) 2)
+ (keys! ed "M-x")
+ (for ([c (in-list '("e" "n" "d" "-" "o" "f" "-" "b" "u" "f" "f" "e" "r"))])
+   (editor-key-string! ed c))
+ (keys! ed "return")
+ (check-equal? (line ed) 3)
+ (keys! ed "M-<")
+ (check-equal? (line ed) 0))
+
+(test-case
+ "project search lists the matches and M-g n walks them"
+ (when (find-executable-path "rg")
+   (define dir (make-temporary-file "burin-project-~a" 'directory))
+   (define (spill name text)
+     (call-with-output-file (build-path dir name) #:exists 'truncate
+       (lambda (out) (display text out))))
+   (make-directory* (build-path dir ".git"))
+   (spill "one.txt" "needle here\n")
+   (spill "two.txt" "nothing\nneedle again\n")
+   (define ed (new-ed ""))
+   (parameterize ([current-directory dir])
+     (run-command ed 'project-search)
+     (for ([c (in-list '("n" "e" "e" "d" "l" "e"))]) (editor-key-string! ed c))
+     (editor-key-string! ed "return"))
+   ;; ripgrep's file order is not part of the contract, so the test only
+   ;; insists that the first match is one of the two files and that M-g n
+   ;; moves to the other one.
+   (define first-file (buffer-name (editor-current-buffer ed)))
+   (check-true (and (member first-file '("one.txt" "two.txt")) #t))
+   (check-true (string-contains? (editor-last-message ed) "matches"))
+   (run-command ed 'next-error)
+   (check-false (string=? (buffer-name (editor-current-buffer ed)) first-file))
+   (check-true (string-contains? (editor-last-message ed) "of 2"))
+   ;; Past the end there is nothing, and the message says so.
+   (run-command ed 'next-error)
+   (check-true (string-contains? (editor-last-message ed) "No more"))
+   (delete-directory/files dir))
+ (void))
+
+(test-case
+ "TAB in M-x completes a command name and runs it"
  (define ed (new-ed ""))
  (keys! ed "M-x")
  (keys! ed "t" "o" "g" "tab")

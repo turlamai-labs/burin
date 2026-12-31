@@ -24,6 +24,8 @@
          editor-minibuffer-accept!
          editor-mini-active?
          minibuffer-complete-hook
+         minibuffer-change-hook
+         minibuffer-cancel-hook
          editor-scratch-name)
 
 (require racket/list
@@ -56,6 +58,11 @@
 ;; Completion needs the editor's candidate lists, which live above this module;
 ;; the key handler calls this hook and the command layer installs it.
 (define minibuffer-complete-hook (make-parameter #f))
+
+;; Two more hooks for the same reason: incremental search has to react to every
+;; keystroke and to a cancel, and both happen here, below the command layer.
+(define minibuffer-change-hook (make-parameter #f))
+(define minibuffer-cancel-hook (make-parameter #f))
 
 ;; ---- editor ----
 
@@ -163,6 +170,8 @@
   (void))
 
 (define (editor-minibuffer-cancel! ed)
+  (define cancel (minibuffer-cancel-hook))
+  (when cancel (cancel ed))
   (set-editor-mini! ed #f)
   (set-editor-mini-text! ed "")
   (editor-echo ed "Quit"))

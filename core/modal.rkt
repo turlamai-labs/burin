@@ -19,7 +19,8 @@
          line-range-for-operator
          apply-operator-to-range!
          range-text
-         set-ex-command!)
+         set-ex-command!
+         set-search-commands!)
 
 (require racket/list
          racket/string
@@ -30,6 +31,14 @@
 ;; The ex command handler is installed by editor.rkt.
 (define ex-command! (make-parameter void))
 (define (set-ex-command! proc) (ex-command! proc))
+
+;; `/` and `?` start the core's incremental search rather than a second copy of
+;; it, so one command serves both grammars.
+(define search-command! (make-parameter void))
+(define search-backward-command! (make-parameter void))
+(define (set-search-commands! forward backward)
+  (search-command! forward)
+  (search-backward-command! backward))
 
 ;; Small string helpers: the exact set this module needs.
 (define (trim-right s) (regexp-replace* #rx"[ \t]+$" s ""))
@@ -469,7 +478,7 @@
 
 ;; ---- search ----
 
-(define (search-forward! ed pattern [backward? #f])
+(define (search-forward! ed pattern [backward? #f] #:inclusive? [inclusive? #f])
   (define b (buf ed))
   (define start (buffer-position->index b (buffer-point b)))
   (define text (buffer-text b))
@@ -481,7 +490,9 @@
     (cond
       [backward? (let loop ([i (sub1 start)])
                    (cond [(< i 0) #f] [(matches-at? i) i] [else (loop (sub1 i))]))]
-      [else (let loop ([i (min len (add1 start))])
+      ;; Inclusive recall restarts where a previous search began, which is what
+      ;; incremental search needs while the pattern is still growing.
+      [else (let loop ([i (if inclusive? start (min len (add1 start)))])
               (cond [(>= i len) #f] [(matches-at? i) i] [else (loop (add1 i))]))]))
   (cond
     [hit (define p (buffer-index->position b hit))
@@ -670,15 +681,8 @@
 
     [(eq? spec 'colon)
      (editor-minibuffer-start! ed ":" (lambda (ed text) ((ex-command!) ed text)) 'ex "")]
-    [(eq? spec 'slash)
-     (editor-minibuffer-start! ed "/" (lambda (ed text)
-                                       (editor-option-set! ed 'search text)
-                                       (search-forward! ed text)) 'search "")]
-    [(eq? spec 'question)
-     (editor-minibuffer-start! ed "?" (lambda (ed text)
-                                       (define pat (if (string=? text "") (editor-option-ref ed 'search "") text))
-                                       (editor-option-set! ed 'search pat)
-                                       (search-forward! ed pat #t)) 'search "")]
+    [(eq? spec 'slash) ((search-command!) ed)]
+    [(eq? spec 'question) ((search-backward-command!) ed)]
     [(eq? spec 'n)
      (define pat (editor-option-ref ed 'search ""))
      (unless (string=? pat "") (search-forward! ed pat))]
@@ -808,14 +812,18 @@
     (buffer-group-end! (buf ed)))
   (cond
     [(editor-mini-active? ed)
+     (define (changed!)
+       (define hook (minibuffer-change-hook))
+       (when hook (hook ed)))
      (cond
        [(eq? spec 'escape) (editor-minibuffer-cancel! ed)]
        [(eq? spec 'return) (editor-minibuffer-accept! ed)]
        [(eq? spec 'backspace)
         (define t (editor-mini-text ed))
-        (unless (string=? t "")
+        (when (not (string=? t ""))
           (set-editor-mini-text! ed (substring t 0 (sub1 (string-length t))))
-          (set-editor-mini-pt! ed (string-length (editor-mini-text ed))))]
+          (set-editor-mini-pt! ed (string-length (editor-mini-text ed)))
+          (changed!))]
        [(eq? spec 'tab)
         (define complete (minibuffer-complete-hook))
         (when complete (complete ed))]
@@ -823,7 +831,8 @@
         (define t (editor-mini-text ed))
         (define p (min (editor-mini-pt ed) (string-length t)))
         (set-editor-mini-text! ed (string-append (substring t 0 p) text (substring t p)))
-        (set-editor-mini-pt! ed (+ p (string-length text)))]
+        (set-editor-mini-pt! ed (+ p (string-length text)))
+        (changed!)]
        [(eq? spec 'left) (set-editor-mini-pt! ed (max 0 (sub1 (editor-mini-pt ed))))]
        [(eq? spec 'right) (set-editor-mini-pt! ed (min (string-length (editor-mini-text ed))
                                                        (add1 (editor-mini-pt ed))))]

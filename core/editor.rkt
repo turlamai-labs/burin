@@ -33,7 +33,9 @@
 (require racket/file
          racket/list
          racket/path
+         racket/port
          racket/string
+         racket/system
          "buffer.rkt"
          "commands.rkt"
          "completion.rkt"
@@ -43,6 +45,7 @@
          "modes.rkt"
          "plugin.rkt"
          "plugin-loader.rkt"
+         "search.rkt"
          "state.rkt")
 
 (define (buf ed) (editor-current-buffer ed))
@@ -231,6 +234,11 @@
     (cons 'C-space 'set-mark)
     (cons 'C-g 'keyboard-quit)
     (cons 'M-x 'execute-command)
+    (cons 'M-g (make-keymap 'M-g (list (cons 'g 'goto-line)
+                                       (cons 'n 'next-error)
+                                       (cons 'p 'previous-error))))
+    (cons 'M-< 'beginning-of-buffer)
+    (cons 'M-> 'end-of-buffer)
     (cons 'C-_ 'undo)
     (cons 'C-s 'search)
     (cons 'M-% 'replace)
@@ -356,10 +364,150 @@
 (define-command quit-editor (ed arg) "Quit Burin."
   (editor-quit! ed))
 
-(define-command search (ed arg) "Search forward."
-  (editor-minibuffer-start! ed "/" (lambda (ed text)
-                                     (editor-option-set! ed 'search text)
-                                     (search-forward! ed text)) 'search ""))
+;; ---- incremental search ----
+;;
+;; The point jumps while the pattern is still being typed, and ESC puts it back
+;; where the search started. Both need a hook below the command layer: the
+;; minibuffer changes and cancels in `modal.rkt`.
+
+(define (editor-isearch! ed text [backward? #f])
+  (define origin (editor-option-ref ed 'isearch-origin (cons 0 0)))
+  (define b (buf ed))
+  (buffer-point-set! b (car origin) (cdr origin))
+  (unless (string=? text "")
+    (search-forward! ed text backward? #:inclusive? #t)))
+
+(minibuffer-change-hook
+ (lambda (ed)
+   (define m (editor-mini ed))
+   (when (and m (eq? (minibuffer-kind m) 'search))
+     (editor-isearch! ed (editor-mini-text ed)
+                      (editor-option-ref ed 'isearch-backward? #f)))))
+
+(minibuffer-cancel-hook
+ (lambda (ed)
+   (define m (editor-mini ed))
+   (when (and m (eq? (minibuffer-kind m) 'search))
+     (define origin (editor-option-ref ed 'isearch-origin #f))
+     (when origin (buffer-point-set! (buf ed) (car origin) (cdr origin))))))
+
+(define (isearch-accept! ed text direction)
+  ;; Vim's `/` finds the *next* occurrence, so a match already under the caret
+  ;; is skipped when the search is accepted without moving.
+  (define origin (editor-option-ref ed 'isearch-origin #f))
+  (editor-option-set! ed 'search text)
+  (when (and (not (string=? text "")) origin
+             (equal? (buffer-point (buf ed)) origin))
+    (search-forward! ed text direction)))
+
+(define-command search (ed arg) "Search forward as you type."
+  (editor-option-set! ed 'isearch-origin (buffer-point (buf ed)))
+  (editor-option-set! ed 'isearch-backward? #f)
+  (editor-minibuffer-start! ed "I-search: "
+                            (lambda (ed text) (isearch-accept! ed text #f))
+                            'search ""))
+
+(define-command search-backward (ed arg) "Search backward as you type."
+  (editor-option-set! ed 'isearch-origin (buffer-point (buf ed)))
+  (editor-option-set! ed 'isearch-backward? #t)
+  (editor-minibuffer-start! ed "I-search backward: "
+                            (lambda (ed text) (isearch-accept! ed text #t))
+                            'search ""))
+
+(define-command goto-line (ed arg) "Go to a line by number."
+  (editor-minibuffer-start! ed "Goto line: "
+                            (lambda (ed text)
+                              (define n (string->number (string-trim text)))
+                              (if n (goto-line! ed n)
+                                  (editor-echo ed (format "Not a line number: ~a" text))))
+                            'read ""))
+
+(define-command beginning-of-buffer (ed arg) "Go to the first line."
+  (buffer-point-set! (buf ed) 0 0))
+
+(define-command end-of-buffer (ed arg) "Go to the last line."
+  (define b (buf ed))
+  (define last (sub1 (buffer-line-count b)))
+  (buffer-point-set! b last (buffer-line-length b last)))
+
+;; ---- project search ----
+;;
+;; ripgrep does the walking; the core shows the matches in a buffer and keeps
+;; them as a list so M-g n walks the results without touching rg again.
+
+(define (project-root)
+  (let loop ([dir (current-directory)])
+    (cond
+      [(directory-exists? (build-path dir ".git")) dir]
+      [(equal? dir (path-only dir)) (current-directory)]
+      [else (loop (path-only dir))])))
+
+(define (rg-run root pattern)
+  ;; rg's exit code is 1 when it simply found nothing, so the code is ignored
+  ;; and the output decides.
+  (parameterize ([current-directory root])
+    (with-output-to-string
+      (lambda ()
+        (apply system*/exit-code (rg-executable) (rg-command-line pattern '()))))))
+
+(define (match-count-label n)
+  (format "~a match~a" n (if (= n 1) "" "es")))
+
+(define (editor-project-search! ed pattern)
+  (cond
+    [(not (rg-executable)) (editor-echo ed "Project search needs ripgrep (rg) on PATH")]
+    [else
+     (define root (project-root))
+     (define all (parse-rg-output (rg-run root pattern)))
+     (define matches (if (> (length all) 500) (take all 500) all))
+     (cond
+       [(null? matches) (editor-echo ed (format "No matches for ~a" pattern))]
+       [else
+        (editor-option-set! ed 'search-matches matches)
+        (editor-option-set! ed 'search-root root)
+        (editor-option-set! ed 'search-index 0)
+        (define header (format "~a for ~a in ~a" (match-count-label (length matches))
+                               pattern (path->string root)))
+        (editor-show-buffer! ed "*Search*"
+                             (string-join (cons header (map format-match-line matches)) "\n"))
+        (editor-jump-to-match! ed 0)
+        (editor-echo ed (match-count-label (length matches)))])]))
+
+(define (editor-jump-to-match! ed index)
+  (define matches (editor-option-ref ed 'search-matches '()))
+  (define root (editor-option-ref ed 'search-root (current-directory)))
+  (when (and (pair? matches) (>= index 0) (< index (length matches)))
+    (define m (list-ref matches index))
+    (define path (build-path root (car m)))
+    (editor-open-file! ed path)
+    (define p (match-position m))
+    (buffer-point-set! (buf ed) (car p) (cdr p))
+    (editor-ensure-visible! ed)
+    (editor-option-set! ed 'search-index index)
+    (editor-echo ed (format "~a of ~a: ~a:~a"
+                            (add1 index) (length matches) (car m) (cadr m)))))
+
+(define-command project-search (ed arg) "Search the project with ripgrep."
+  (editor-minibuffer-start! ed "Search project: "
+                            (lambda (ed text)
+                              (unless (string=? text "") (editor-project-search! ed text)))
+                            'read ""))
+
+(define-command next-error (ed arg) "Go to the next search result."
+  (define index (add1 (editor-option-ref ed 'search-index 0)))
+  (define matches (editor-option-ref ed 'search-matches '()))
+  (cond
+    [(null? matches) (editor-echo ed "No search results; run project-search first")]
+    [(>= index (length matches)) (editor-echo ed "No more matches")]
+    [else (editor-jump-to-match! ed index)]))
+
+(define-command previous-error (ed arg) "Go to the previous search result."
+  (define index (sub1 (editor-option-ref ed 'search-index 0)))
+  (define matches (editor-option-ref ed 'search-matches '()))
+  (cond
+    [(null? matches) (editor-echo ed "No search results; run project-search first")]
+    [(< index 0) (editor-echo ed "No previous match")]
+    [else (editor-jump-to-match! ed index)]))
 
 (define-command replace (ed arg) "Replace every literal occurrence."
   (editor-minibuffer-start!
@@ -528,6 +676,8 @@
     delete-char kill-line yank kill-region copy-region set-mark keyboard-quit
     undo redo save-buffer write-file find-file switch-buffer kill-buffer quit-editor
     search replace execute-command describe-command toggle-line-numbers save-and-quit
+    search-backward goto-line beginning-of-buffer end-of-buffer
+    project-search next-error previous-error
     plugin-list describe-plugin))
 
 ;; ---------------- ex commands ----------------
@@ -593,6 +743,8 @@
   (define ed (make-editor buf #:width w #:height h))
   (editor-option-set! ed 'major-mode (mode-for-path (buffer-path buf)))
   (set-ex-command! (lambda (ed text) (editor-execute-ex! ed text)))
+  (set-search-commands! (lambda (ed) (run-command ed 'search))
+                        (lambda (ed) (run-command ed 'search-backward)))
   (editor-hook-add! ed 'after-init void)
   (editor-echo ed "")
   ed)

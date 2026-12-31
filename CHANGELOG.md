@@ -8,6 +8,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/) and
 
 ### Added
 
+- Incremental search: `/` and `?` move point while the pattern is typed, ESC
+  returns to where the search started, and accepting a match under the caret
+  steps to the next one.
+- Project search with ripgrep (`M-x project-search`): matches go into a
+  `*Search*` buffer and `M-g n` / `M-g p` walk them.
+- `M-g g` goes to a line; `M-<` and `M->` go to the ends of the buffer.
 - TAB completes in every minibuffer: `M-x` and `C-h f` complete command names,
   `C-x b` completes buffer names, `C-x C-f` and `C-x C-w` complete paths, `:`
   completes ex commands. An ambiguous prefix completes what the candidates
