@@ -107,6 +107,8 @@ sample plugin, and `M-x hello` proves the whole path end to end.
 
 ## Loading, failure and trust
 
+- `M-x plugin-list` opens `*Plugins*`: each plugin's version, state, declared
+  extensions and whether it has errors; `M-x describe-plugin` answers for one.
 - Discovery reads manifests only. Nothing runs.
 - Activation is lazy: the first `M-x`, keystroke or hook that resolves to a
   command a manifest declares wakes that plugin, which registers its

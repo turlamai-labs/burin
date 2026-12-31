@@ -23,6 +23,7 @@
          editor-minibuffer-cancel!
          editor-minibuffer-accept!
          editor-mini-active?
+         minibuffer-complete-hook
          editor-scratch-name)
 
 (require racket/list
@@ -48,7 +49,13 @@
 ;; ---- minibuffer ----
 
 (struct minibuffer (prompt handler kind initial) #:transparent)
-;; kind: 'ex for ":" commands, 'search for "/", 'read for read-from-minibuffer.
+;; kind: 'ex for ":" commands, 'search for "/", 'command for M-x, 'buffer for
+;; switch-buffer, 'file for find-file and write-file, 'read for anything else.
+;; It is what TAB completes against, so the kind is part of the interface.
+
+;; Completion needs the editor's candidate lists, which live above this module;
+;; the key handler calls this hook and the command layer installs it.
+(define minibuffer-complete-hook (make-parameter #f))
 
 ;; ---- editor ----
 

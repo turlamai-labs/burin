@@ -36,10 +36,13 @@
          racket/string
          "buffer.rkt"
          "commands.rkt"
+         "completion.rkt"
          "keys.rkt"
          "keymap.rkt"
          "modal.rkt"
          "modes.rkt"
+         "plugin.rkt"
+         "plugin-loader.rkt"
          "state.rkt")
 
 (define (buf ed) (editor-current-buffer ed))
@@ -100,7 +103,7 @@
       (lambda (ed text)
         (unless (string=? text "")
           (editor-save! ed (path->complete-path text))))
-      'read "")]
+      'file "")]
     [else
      (define p (path->complete-path target))
      (make-parent-directory* p)
@@ -117,7 +120,7 @@
   (editor-minibuffer-start!
    ed "Write file: "
    (lambda (ed text) (unless (string=? text "") (editor-save! ed (path->complete-path text))))
-   'read (if (buffer-path (buf ed)) (path->string (buffer-path (buf ed))) "")))
+   'file (if (buffer-path (buf ed)) (path->string (buffer-path (buf ed))) "")))
 
 (define (editor-quit! ed [force? #f])
   (define dirty (for/list ([b (in-list (editor-buffers ed))] #:when (buffer-modified? b)) b))
@@ -142,7 +145,7 @@
                    (editor-option-set! ed 'major-mode (mode-for-path (buffer-path hit)))
                    (editor-echo ed (format "Switched to ~a" text)))
             (editor-echo ed (format "No buffer named ~a" text))))
-      'read "")]
+      'buffer "")]
     [else
      (define hit (for/first ([b (in-list (editor-buffers ed))]
                              #:when (string=? (buffer-display-name b) name))
@@ -342,7 +345,7 @@
 (define-command find-file (ed arg) "Open a file."
   (editor-minibuffer-start! ed "Find file: "
                             (lambda (ed text) (unless (string=? text "") (editor-open-file! ed text)))
-                            'read ""))
+                            'file ""))
 
 (define-command switch-buffer (ed arg) "Switch to another buffer."
   (editor-switch-buffer! ed))
@@ -377,13 +380,141 @@
                (cond [(command-exists? name) (run-command ed name)
                       (editor-echo ed (format "~a" name))]
                      [else (editor-echo ed (format "No command named ~a" text))]))
-   'read ""))
+   'command ""))
 
 (define-command describe-command (ed arg) "Show a command's documentation."
   (editor-minibuffer-start!
    ed "Describe command: " (lambda (ed text)
                              (define d (command-doc (string->symbol text)))
                              (editor-echo ed (or d (format "No command named ~a" text))))
+   'command ""))
+
+;; ---------------- completion ----------------
+;;
+;; TAB in the minibuffer completes against the kind of thing that minibuffer
+;; asks for, so M-x completes command names, C-x C-f completes paths and C-x b
+;; completes buffer names — one key, no per-prompt code.
+
+(define ex-command-names
+  (list "w" "wq" "q" "q!" "x" "e " "set nu" "set nonu" "set ts="))
+
+(define (minibuffer-candidates ed kind text)
+  (case kind
+    [(command) (map symbol->string (map command-name (all-commands)))]
+    [(buffer) (map buffer-display-name (editor-buffers ed))]
+    [(file) (path-candidates text)]
+    [(ex) ex-command-names]
+    [else '()]))
+
+(define (completion-report ed text candidates n)
+  ;; One line, cut to the window: what is on offer and how much of it.
+  (define hits (matching-candidates text candidates))
+  (define width (max 20 (editor-width ed)))
+  (define shown (take hits (min 6 (length hits))))
+  (define line (format "~a candidate~a  ~a~a"
+                       n (if (= n 1) "" "s")
+                       (string-join shown "  ")
+                       (if (> (length hits) (length shown)) "  ..." "")))
+  (if (> (string-length line) width)
+      (string-append (substring line 0 (max 0 (- width 4))) " ...")
+      line))
+
+(define (editor-complete! ed)
+  (define m (editor-mini ed))
+  (when m
+    (define kind (minibuffer-kind m))
+    (define text (editor-mini-text ed))
+    (define candidates (minibuffer-candidates ed kind text))
+    (define-values (new-text done? n) (complete-text text candidates))
+    (unless (string=? new-text text)
+      (set-editor-mini-text! ed new-text)
+      (set-editor-mini-pt! ed (string-length new-text)))
+    (cond
+      [(zero? n) (editor-echo ed "No completions")]
+      [(and done? (string=? new-text text)) (editor-echo ed "Sole completion")]
+      [else (editor-echo ed (completion-report ed new-text candidates n))])))
+
+(minibuffer-complete-hook (lambda (ed) (editor-complete! ed)))
+
+;; ---------------- plugins, from the user's side ----------------
+;;
+;; The plugin list is a buffer, not a special screen: it is text the core wrote,
+;; and the same grid renders it. Refreshing replaces its contents instead of
+;; making a second copy.
+
+(define (editor-show-buffer! ed name text)
+  (define existing (for/first ([b (in-list (editor-buffers ed))]
+                               #:when (string=? (buffer-name b) name))
+                    b))
+  (cond
+    [existing
+     (define b existing)
+     (define last-line (sub1 (buffer-line-count b)))
+     (buffer-group b 'refresh
+                  (lambda ()
+                    (buffer-delete-region! b (cons 0 0)
+                                           (cons last-line (buffer-line-length b last-line)))
+                    (buffer-insert! b 0 0 text)))
+     (buffer-point-set! b 0 0)
+     (set-buffer-modified?! b #f)
+     (set-editor-cur! ed b)
+     b]
+    [else (editor-add-buffer! ed (make-buffer text #:name name))]))
+
+(define (extension-label pair)
+  (format "~a ~a" (car pair) (cdr pair)))
+
+(define (plugin-list-text)
+  (define ps (plugins))
+  (define rows
+    (for/list ([p (in-list ps)])
+      (define m (plugin-manifest p))
+      (format "~a  ~a  ~a  ~a~a"
+              (manifest-name m)
+              (manifest-version m)
+              (plugin-state p)
+              (if (null? (manifest-extensions m))
+                  "no extensions"
+                  (string-join (map extension-label (manifest-extensions m)) ", "))
+              (let ([perms (manifest-permissions m)])
+                (if (null? perms)
+                    ""
+                    (format "  [~a]" (string-join (map symbol->string perms) " ")))))))
+  (define errors (plugin-load-errors))
+  (string-join
+   (append
+    (list (format "~a plugin~a in ~a"
+                  (length ps) (if (= 1 (length ps)) "" "s")
+                  (path->string (plugin-dir)))
+          "")
+    rows
+    (if (null? errors)
+        '()
+        (append (list "" "Errors")
+                (for/list ([e (in-list errors)]) (format "  ~a: ~a" (car e) (cdr e))))))
+   "\n"))
+
+(define-command plugin-list (ed arg) "List the installed plugins and their state."
+  (editor-show-buffer! ed "*Plugins*" (plugin-list-text)))
+
+(define-command describe-plugin (ed arg) "Describe one plugin: permissions and extensions."
+  (editor-minibuffer-start!
+   ed "Describe plugin: "
+   (lambda (ed text)
+     (define p (plugin-find text))
+     (cond
+       [(not p) (editor-echo ed (format "No plugin named ~a" text))]
+       [else
+        (define m (plugin-manifest p))
+        (editor-echo ed
+                     (format "~a ~a  ~a  api ~a  needs ~a  wants ~a"
+                             (manifest-name m) (manifest-version m) (plugin-state p)
+                             (manifest-api m)
+                             (let ([perms (manifest-permissions m)])
+                               (if (null? perms) "nothing"
+                                   (string-join (map symbol->string perms) " ")))
+                             (if (null? (manifest-extensions m)) "nothing"
+                                 (string-join (map extension-label (manifest-extensions m)) " "))))]))
    'read ""))
 
 (define-command toggle-line-numbers (ed arg) "Show or hide line numbers."
@@ -396,7 +527,8 @@
   '(beginning-of-line end-of-line backward-char forward-char next-line previous-line
     delete-char kill-line yank kill-region copy-region set-mark keyboard-quit
     undo redo save-buffer write-file find-file switch-buffer kill-buffer quit-editor
-    search replace execute-command describe-command toggle-line-numbers save-and-quit))
+    search replace execute-command describe-command toggle-line-numbers save-and-quit
+    plugin-list describe-plugin))
 
 ;; ---------------- ex commands ----------------
 

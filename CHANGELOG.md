@@ -8,6 +8,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/) and
 
 ### Added
 
+- TAB completes in every minibuffer: `M-x` and `C-h f` complete command names,
+  `C-x b` completes buffer names, `C-x C-f` and `C-x C-w` complete paths, `:`
+  completes ex commands. An ambiguous prefix completes what the candidates
+  share and the echo area says how many are on offer.
+- `M-x plugin-list` opens a `*Plugins*` buffer with each plugin's version,
+  state, extensions, permissions and errors; `M-x describe-plugin` answers for
+  one plugin.
 - An init file (`BURIN_INIT`, else `pref-dir/burin/init.rkt`) runs once at
   startup with options, key bindings and plugin directories in reach; a broken
   one is reported in the echo area and skipped.
