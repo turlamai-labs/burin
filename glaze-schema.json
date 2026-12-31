@@ -9,44 +9,31 @@
     },
     {
       "method": "GET",
+      "path": "/api/frame"
+    },
+    {
+      "method": "POST",
+      "path": "/api/key"
+    },
+    {
+      "method": "POST",
+      "path": "/api/text"
+    },
+    {
+      "method": "POST",
+      "path": "/api/resize"
+    },
+    {
+      "method": "POST",
+      "path": "/api/open"
+    },
+    {
+      "method": "GET",
       "path": "/api/ping"
-    },
-    {
-      "method": "POST",
-      "path": "/api/edit/insert"
-    },
-    {
-      "method": "POST",
-      "path": "/api/edit/backspace"
-    },
-    {
-      "method": "POST",
-      "path": "/api/edit/clear"
-    },
-    {
-      "method": "POST",
-      "path": "/api/bench/report"
     }
   ],
   "schema": {
     "commands": [
-      {
-        "errors": [],
-        "name": "benchReport",
-        "parameters": [
-          {
-            "name": "report",
-            "type": {
-              "kind": "scalar",
-              "name": "Value"
-            }
-          }
-        ],
-        "result": {
-          "kind": "scalar",
-          "name": "Value"
-        }
-      },
       {
         "errors": [
           "invalid-args",
@@ -72,23 +59,7 @@
           "cancelled",
           "internal"
         ],
-        "name": "editBackspace",
-        "parameters": [],
-        "result": {
-          "kind": "scalar",
-          "name": "Value"
-        }
-      },
-      {
-        "errors": [
-          "invalid-args",
-          "capability-denied",
-          "token-required",
-          "timed-out",
-          "cancelled",
-          "internal"
-        ],
-        "name": "editClear",
+        "name": "frame",
         "parameters": [],
         "result": {
           "kind": "scalar",
@@ -97,10 +68,27 @@
       },
       {
         "errors": [],
-        "name": "editInsert",
+        "name": "key",
         "parameters": [
           {
-            "name": "ch",
+            "name": "spec",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          }
+        ],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "open",
+        "parameters": [
+          {
+            "name": "path",
             "type": {
               "kind": "scalar",
               "name": "String"
@@ -123,6 +111,47 @@
         ],
         "name": "ping",
         "parameters": [],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "resize",
+        "parameters": [
+          {
+            "name": "width",
+            "type": {
+              "kind": "scalar",
+              "name": "Int64"
+            }
+          },
+          {
+            "name": "height",
+            "type": {
+              "kind": "scalar",
+              "name": "Int64"
+            }
+          }
+        ],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "text",
+        "parameters": [
+          {
+            "name": "s",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          }
+        ],
         "result": {
           "kind": "scalar",
           "name": "Value"

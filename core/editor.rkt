@@ -22,6 +22,7 @@
          editor-last-message
          editor-pending-keys
          editor-run-hook!
+         editor-ensure-visible!
 
          ;; commands usable by plugins and tests
          core-commands
@@ -462,6 +463,18 @@
   (set-ex-command! (lambda (ed text) (editor-execute-ex! ed text)))
   (editor-hook-add! ed 'after-init void)
   (editor-echo ed "")
+  ed)
+
+(define (editor-ensure-visible! ed)
+  ;; Keep the cursor inside the text rows. Scrolling is the core's job, like
+  ;; everything else about the screen: the page gets rows already chosen.
+  (define text-h (max 1 (- (editor-height ed) 2)))
+  (define line (buffer-point-line (editor-current-buffer ed)))
+  (cond
+    [(< line (editor-top ed)) (set-editor-top! ed line)]
+    [(>= line (+ (editor-top ed) text-h))
+     (set-editor-top! ed (max 0 (- (add1 line) text-h)))]
+    [else (void)])
   ed)
 
 
