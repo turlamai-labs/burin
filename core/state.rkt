@@ -10,6 +10,8 @@
          editor-echo
          editor-kill!
          editor-kill-ring-head
+         editor-kill-ring-ref
+         editor-kill-ring-length
          editor-register-ref
          editor-register-set!
          editor-option-ref
@@ -122,6 +124,13 @@
 
 (define (editor-kill-ring-head ed)
   (and (pair? (editor-kill ed)) (car (editor-kill ed))))
+
+(define (editor-kill-ring-ref ed i)
+  ;; 0 is the most recent kill. `yank-pop` walks the ring with this.
+  (define k (editor-kill ed))
+  (and (>= i 0) (< i (length k)) (list-ref k i)))
+
+(define (editor-kill-ring-length ed) (length (editor-kill ed)))
 
 ;; ---- registers ----
 

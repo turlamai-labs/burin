@@ -121,6 +121,15 @@ match step past it, so `/` keeps Vim's meaning of "the next one".
 logic has tests that need no filesystem. ripgrep is a dependency of that one
 command, not of the editor: without `rg` on PATH the command says so.
 
+## Git and external tools
+
+`M-x git-status` and `M-x git-diff-buffer` shell out to `git` and show the
+answer in `*Git*` and `*Diff*`. Like ripgrep, git is a tool the editor drives,
+not something it reimplements: `core/git.rkt` finds the repository, reads
+`--porcelain` status and one file's diff, and the editor only renders text. A
+missing `git` or a directory that is not a repository is a message, never an
+error.
+
 ## Testing
 
 | Layer | Test | Runs in |

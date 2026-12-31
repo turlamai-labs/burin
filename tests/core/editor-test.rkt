@@ -6,9 +6,11 @@
          racket/file
          racket/list
          racket/string
+         racket/system
          "../../core/buffer.rkt"
          "../../core/commands.rkt"
          "../../core/editor.rkt"
+         "../../core/git.rkt"
          "../../core/keys.rkt"
          "../../core/state.rkt")
 
@@ -179,6 +181,49 @@
  (define ed (new-ed "a\n   b"))
  (keys! ed "J")
  (check-equal? (text ed) "a b"))
+
+(test-case
+ "M-y rotates the kill ring"
+ (define ed (new-ed ""))
+ (editor-kill! ed "one")
+ (editor-kill! ed "two")
+ (run-command ed 'yank)
+ (check-equal? (text ed) "two")
+ (run-command ed 'yank-pop)
+ (check-equal? (text ed) "one")
+ (run-command ed 'yank-pop)
+ (check-equal? (text ed) "two")
+ ;; The ring wraps, like a ring should.
+ (run-command ed 'yank-pop)
+ (check-equal? (text ed) "one"))
+
+(test-case
+ "git status and diff land in buffers"
+ (when (git-executable)
+   (define dir (make-temporary-file "burin-git-ed-~a" 'directory))
+   (define (sh . args)
+     (parameterize ([current-directory dir]) (apply system*/exit-code (git-executable) args)))
+   (parameterize ([current-directory dir])
+     (sh "init" "-q")
+     (sh "config" "user.email" "test@example.com")
+     (sh "config" "user.name" "Test"))
+   (define file (build-path dir "a.txt"))
+   (call-with-output-file file #:exists 'truncate
+     (lambda (out) (display "one\n" out)))
+   (parameterize ([current-directory dir]) (sh "add" "a.txt") (sh "commit" "-q" "-m" "first"))
+   (call-with-output-file file #:exists 'truncate
+     (lambda (out) (display "two\n" out)))
+   (define ed (new-ed ""))
+   (parameterize ([current-directory dir])
+     (run-command ed 'git-status))
+   (check-equal? (buffer-name (editor-current-buffer ed)) "*Git*")
+   (check-true (string-contains? (text ed) "a.txt"))
+   (editor-open-file! ed (path->string file))
+   (run-command ed 'git-diff-buffer)
+   (check-equal? (buffer-name (editor-current-buffer ed)) "*Diff*")
+   (check-true (string-contains? (text ed) "+two"))
+   (delete-directory/files dir))
+ (void))
 
 (test-case
  "incremental search moves point while the pattern is typed"

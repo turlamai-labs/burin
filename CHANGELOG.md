@@ -8,6 +8,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/) and
 
 ### Added
 
+- Git without reimplementing git: `M-x git-status` lists the working tree in
+  `*Git*`, `M-x git-diff-buffer` shows the current file's diff in `*Diff*`.
+- `M-y` rotates the kill ring: the last yank is replaced by the kill before it,
+  wrapping around.
 - Incremental search: `/` and `?` move point while the pattern is typed, ESC
   returns to where the search started, and accepting a match under the caret
   steps to the next one.
