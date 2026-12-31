@@ -1,8 +1,8 @@
 # Architecture
 
-Status: the core is implemented (`core/`, tests in `tests/core`). The frame
-grid and the plugin registry are as described here; see `docs/plugins.md` for
-the extension contract.
+Status: the core is implemented (`core/`, tests in `tests/core`) and the window
+runs on it: the page paints the frame the core renders and forwards keys
+(`main.rkt`, `public/`). See `docs/plugins.md` for the extension contract.
 
 ## Model
 
@@ -51,8 +51,12 @@ which render as SVG or HTML instead of `racket/gui` snips.
 
 ## Open questions
 
-- IME composition in the grid model.
-- Windows host loop latency: see the Glaze issue linked in the README.
+- IME composition in the grid model: the page commits composed text through
+  `api/text` after `compositionend`, and the core inserts it as text; selecting
+  candidates and the preedit underline are still the browser's rendering, not
+  the grid's.
+- Windows host loop latency: the Glaze pump fixes (glaze #288 Windows, #295
+  macOS) are still open upstream, so the p99 budget is measured, not met.
 
 ## Frame encoding
 
@@ -61,3 +65,50 @@ Decided: the core renders a grid of cells and sends runs, not cells. A run is
 changed plus the cursor. A plain line is one run, so the bridge cost tracks the
 number of changed stretches, not the screen size. The cursor, the mode line and
 the echo area are part of the same grid.
+
+`attr` is one of `default`, `cursor`, `mode-line`, `gutter`, `echo`. A run is
+painted whole, so a run whose attribute changed repaints its text too.
+
+## Window and the bridge
+
+`main.rkt` owns the routes; the page owns nothing but pixels and the keyboard:
+
+| Route | Called on | Answers |
+| --- | --- | --- |
+| `GET api/config` | load | grid size, mode, transport |
+| `POST api/resize {width,height}` | load and window resize | the whole frame |
+| `POST api/key {spec}` | every keystroke | the diff |
+| `POST api/text {s}` | IME commit | the diff |
+| `POST api/open {path}` | open a file | the whole frame |
+| `GET api/frame` | forced repaint | the whole frame |
+| `GET api/ping` | latency probe | a timestamp |
+
+The size the page asks for is in cells, worked out from the cell width it
+measures; the window size in pixels never reaches the core. Anything that can
+make every previously sent run wrong — a resize, an open — answers with
+`full: true` instead of a diff.
+
+Key notation travels as the core's own (`C-x`, `M-x`, `escape`, `space`, `中`),
+never as a browser key code, so the page cannot disagree with the core about
+what a chord is. The page's three modules carry the parts that can be tested
+without a browser: `keys.js` (event to notation), `runs.js` (how a diff merges
+into the screen), `grid.js` (measuring cells, painting, focus, IME).
+
+Cell width is the core's table (`core/width.rkt`), mirrored in `grid.js`: a CJK
+character occupies two cells and a zero-width mark none. If the two tables
+disagree, the row drifts after the first wide character, so a change to one is
+a change to the other.
+
+## Testing
+
+| Layer | Test | Runs in |
+| --- | --- | --- |
+| Core behavior | `raco test tests/core` | CI |
+| Frame protocol, in Racket | `raco test tests/window-test.rkt` | CI |
+| The same routes over HTTP and JSON | `raco test tests/protocol-test.rkt` | CI |
+| Key mapping, diff merging | `node tests/page/*.mjs` | CI |
+| The real window, photographed | `racket scripts/smoke-window.rkt` | a desktop, by hand |
+
+The smoke script drives a real window and needs an interactive desktop session,
+so it never runs in CI; it reports whether its synthetic keystrokes reached the
+buffer rather than failing on a machine it cannot type into.

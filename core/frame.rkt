@@ -140,7 +140,10 @@
   (define b (editor-current-buffer ed))
   (define text-h (max 1 (- h 2)))           ; mode line and echo line
   (define numbers? (and (editor-option-ref ed 'line-numbers? #f) #t))
-  (define gutter (if numbers? (+ 2 (digit-count (buffer-line-count b))) 0))
+  ;; The gutter is the line number right-aligned in `digits` cells, then one
+  ;; blank: text starts at a fixed column whether the file has 9 or 900 lines.
+  (define digits (digit-count (buffer-line-count b)))
+  (define gutter (if numbers? (+ digits 1) 0))
   (define top (editor-top ed))
   (define cursor (buffer-point b))
   (define cur-line (car cursor))
@@ -153,7 +156,7 @@
        (define raw (buffer-line b line))
        (when numbers?
          (define label (number->string (add1 line)))
-         (screen-put-text! s y (- gutter 2 (string-length label)) label 'gutter))
+         (screen-put-text! s y (- digits (string-length label)) label 'gutter))
        (screen-put-text! s y gutter raw 'default)
        (define visual-col
          (for/fold ([c gutter]) ([i (in-range 0 (min cur-col (string-length raw)))])
@@ -166,7 +169,8 @@
          ;; as a control character.
          (screen-put! s y visual-col (if (char=? ch #\tab) #\space ch) 'cursor))]
       [else
-       (when numbers? (screen-put-text! s y 0 "~" 'gutter))]))
+       ;; Vim's end-of-buffer marker sits at the first text column.
+       (screen-put-text! s y gutter "~" 'gutter)]))
 
   ;; Mode line: name, mode, modified marker, position.
   (define name (buffer-display-name* b))

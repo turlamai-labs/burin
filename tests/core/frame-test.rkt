@@ -58,8 +58,8 @@
  (define ed (new-ed "a\nb"))
  (editor-option-set! ed 'line-numbers? #t)
  (define s (render-screen ed))
- (check-equal? (string-trim (substring (row-text s 0) 0 3)) "1")
- (check-equal? (car (screen-cell s 0 3)) #\a))
+ (check-equal? (string-trim (substring (row-text s 0) 0 2)) "1")
+ (check-equal? (car (screen-cell s 0 2)) #\a))
 
 (test-case
  "the mode line and the echo line are the last two rows"

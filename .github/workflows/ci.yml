@@ -19,12 +19,19 @@ jobs:
         with:
           version: stable
           distribution: full
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
       - name: Install glaze
         run: raco pkg install --auto --no-docs --skip-installed glaze
       - name: Updater trust-root test
         run: raco test tests/update-test.rkt
       - name: Core behavior tests
         run: raco test tests/core
+      - name: Frame protocol tests
+        run: raco test tests/window-test.rkt tests/protocol-test.rkt
+      - name: Page tests
+        run: node tests/page/keys-test.mjs && node tests/page/runs-test.mjs
       - name: Release version alignment
         run: raco glaze check-release-version --carrier VERSION
       - name: Release gate
