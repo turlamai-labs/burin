@@ -99,6 +99,15 @@ character occupies two cells and a zero-width mark none. If the two tables
 disagree, the row drifts after the first wide character, so a change to one is
 a change to the other.
 
+## Session and recent files
+
+The files that were open, and the ones opened lately, live in one data file under
+`BURIN_STATE` (default: `pref-dir/burin`, next to `init.rkt`). The file is read,
+never loaded: a truncated or hand-broken file is an empty session, not a crash.
+The session is written on a quit the user asked for, so a crash leaves the
+previous session intact; `restore-session?` in an init file turns the restore
+off, and `M-x recent-files` lists what has been opened.
+
 ## Highlighting
 
 Colour is an attribute per run, so it costs the page nothing: `core/highlight.rkt`

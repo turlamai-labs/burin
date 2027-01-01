@@ -49,6 +49,7 @@
          "plugin.rkt"
          "plugin-loader.rkt"
          "search.rkt"
+         "session.rkt"
          "state.rkt"
          "tree.rkt")
 
@@ -98,7 +99,14 @@
      (define b (make-buffer text #:name (path->string (file-name-from-path p)) #:path p))
      (editor-add-buffer! ed b)
      (editor-echo ed (format "~a~a" (if (file-exists? p) "Opened " "New file ") p))
+     (when (file-exists? p) (remember-file! p))
      b]))
+
+(define (remember-file! path)
+  ;; One small write per opened file: the recent list is what makes the editor
+  ;; feel like it remembers where you were.
+  (with-handlers ([exn:fail? (lambda (e) (void))])
+    (recent-save! (recent-add (recent-load) (path->string (path->complete-path path))))))
 
 (define (editor-save! ed [path #f])
   (define b (buf ed))
@@ -136,7 +144,16 @@
      (editor-echo ed "Unsaved buffers; use :q! to discard or :w to save")]
     [else
      (define quit (editor-option-ref ed 'quit-handler #f))
+     ;; The session is written before the window goes away, and only on a quit
+     ;; the user asked for: a crash leaves the previous session alone.
+     (with-handlers ([exn:fail? (lambda (e) (void))])
+       (session-save! (editor-file-paths ed)))
      (if quit (quit) (editor-echo ed "Quit requested"))]))
+
+(define (editor-file-paths ed)
+  (for/list ([b (in-list (editor-buffers ed))]
+             #:when (buffer-path b))
+    (path->string (buffer-path b))))
 
 (define (editor-switch-buffer! ed [name #f])
   (cond
@@ -456,11 +473,13 @@
      (editor-ensure-visible! ed)
      (editor-echo ed (format "~a:~a" (cadr search) (caddr search)))]
     [status (open! (build-path root (cadddr status)) (cadddr status))]
-    ;; A tree line is indentation plus a path; it has to name a file that is
-    ;; there, or the line is just text.
+    ;; A tree line is indentation plus a path; a recent-files line is a whole
+    ;; path. Either way it has to name a file that is there.
     [else
      (define trimmed (string-trim line #px"^\\s+|\\s+$"))
-     (define path (and (not (string=? trimmed "")) (build-path root trimmed)))
+     (define candidate (and (not (string=? trimmed "")) (string->path trimmed)))
+     (define path (and candidate
+                      (if (absolute-path? candidate) candidate (build-path root candidate))))
      (cond
        [(and path (file-exists? path)) (open! path trimmed)]
        [else (editor-echo ed "No file named on this line")])]))
@@ -500,6 +519,14 @@
      (editor-show-buffer! ed "*Tree*" (tree-text rows))
      (editor-other-window! ed)])           ; the tree opens beside the code, not on it
   (editor-echo ed (format "~a entries under ~a" (length rows) (path->string root))))
+
+(define-command recent-files (ed arg) "Show the files opened lately."
+  (define paths (recent-load))
+  (editor-show-buffer! ed "*Recent*"
+                       (if (null? paths)
+                           "No recent files yet"
+                           (string-join paths "\n")))
+  (editor-echo ed (format "~a recent file~a" (length paths) (if (= 1 (length paths)) "" "s"))))
 
 (define-command revert-buffer (ed arg) "Reload the current file from disk."
   (define b (buf ed))
@@ -891,7 +918,7 @@
     undo redo save-buffer write-file find-file switch-buffer kill-buffer quit-editor
     yank-pop git-status git-diff-buffer
     open-at-point revert-buffer list-buffers
-    project-tree
+    project-tree recent-files
     split-window-below split-window-right other-window
     delete-window delete-other-windows
     search replace execute-command describe-command toggle-line-numbers save-and-quit

@@ -28,6 +28,7 @@
          "core/frame.rkt"
          "core/plugin.rkt"
          "core/plugin-loader.rkt"
+         "core/session.rkt"
          "core/settings.rkt"
          "core/state.rkt")
 
@@ -67,9 +68,18 @@
     (discover-plugins! (plugin-dirs))
     (plugin-install-hooks!)
     (define file (getenv "BURIN_FILE"))
-    (when (and file (not (string=? file "")))
-      (with-handlers ([exn:fail? (lambda (e) (editor-echo ed (exn-message e)))])
-        (editor-open-file! ed (path->complete-path file))))
+    (cond
+      [(and file (not (string=? file "")))
+       (with-handlers ([exn:fail? (lambda (e) (editor-echo ed (exn-message e)))])
+         (editor-open-file! ed (path->complete-path file)))]
+      ;; No file asked for: come back to what was open last time, if the user
+      ;; has not turned that off in their init file.
+      [(editor-option-ref ed 'restore-session? #t)
+       (for ([p (in-list (session-load))])
+         (when (file-exists? p)
+           (with-handlers ([exn:fail? (lambda (e) (void))])
+             (editor-open-file! ed p))))]
+      [else (void)])
     ;; A plugin that failed to arrive is worth one line in the echo area, not a
     ;; dialog: the editor works either way.
     (define errors (plugin-load-errors))

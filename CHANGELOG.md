@@ -8,6 +8,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/) and
 
 ### Added
 
+- The editor comes back to the files that were open: the session and the recent
+  list live in one data file under `BURIN_STATE`, are written on a quit and read
+  as data, so a broken file is an empty session rather than a crash.
+  `M-x recent-files` lists what was opened lately.
 - Syntax highlighting: comments, strings, numbers, parens and keywords are
   coloured runs, with the dialect chosen from the file name. `core/highlight.rkt`
   is a pure function from a line to spans and needs no parser.
