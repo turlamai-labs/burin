@@ -8,6 +8,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/) and
 
 ### Added
 
+- Language servers: `M-x language-server` (or `BURIN_LSP`) starts one,
+  `M-x lsp-definition` goes to the file and line it names, `M-x lsp-hover` puts
+  what a name means into `*Hover*` without leaving the file, and `M-x
+  lsp-diagnostics` lists what it complains about. Diagnostics join the same error
+  list `M-g n` walks. `core/lsp.rkt` is a JSON-RPC client over pipes: framing
+  keeps a partial read for next time, URIs are percent-encoded byte by byte, and
+  the server's error stream is drained in a thread and quoted when it dies.
 - `M-x racket-repl` starts a Racket REPL in the same terminal buffer, so the
   editor's own language is one command away.
 - `M-x terminal` starts your shell in `*Terminal*` — a real program on pipes, not

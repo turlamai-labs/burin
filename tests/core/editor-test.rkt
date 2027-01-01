@@ -5,6 +5,8 @@
 (require rackunit
          racket/file
          racket/list
+         racket/path
+         racket/runtime-path
          racket/string
          racket/system
          "../../core/buffer.rkt"
@@ -594,4 +596,42 @@
  "the REPL is a command, next to the terminal it runs in"
  (check-true (command-exists? 'racket-repl))
  (check-true (string-contains? (command-doc 'racket-repl) "REPL")))
+
+(define-runtime-path lsp-data "data")
+
+(test-case
+ "a language server answers in the editor: hover, definition, diagnostics"
+ (define dir (make-temporary-file "burin-lsp-ed-~a" 'directory))
+ (define target (build-path dir "target.rkt"))
+ (call-with-output-file target #:exists 'truncate
+   (lambda (out)
+     (display "#lang racket/base\n(define a 1)\n(define b 2)\n(define c 3)\n" out)))
+ (define source (build-path dir "a.rkt"))
+ (call-with-output-file source #:exists 'truncate
+   (lambda (out) (display "#lang racket/base\n(a)\n" out)))
+ (define ed (new-ed "code"))
+ (editor-open-file! ed source)
+ (check-equal? (buffer-name (editor-current-buffer ed)) "a.rkt")
+ (editor-option-set! ed 'lsp-command
+                     (list "racket" (path->string (build-path lsp-data "fake-lsp.rkt"))
+                           (path->string dir)))
+ ;; Hover says what the server said, in a buffer of its own.
+ (run-command ed 'lsp-hover)
+ (check-equal? (editor-last-message ed) "a value")
+ (define hover (for/first ([b (in-list (editor-buffers ed))]
+                           #:when (string=? (buffer-name b) "*Hover*"))
+                 b))
+ (check-true (string-contains? (buffer-text hover) "a value"))
+ ;; Definition opens the file the server named, at the line it named.
+ (run-command ed 'lsp-definition)
+ (check-equal? (buffer-name (editor-current-buffer ed)) "target.rkt")
+ (check-equal? (buffer-point-line (editor-current-buffer ed)) 2)
+ ;; What the server published along the way is the editor's error list.
+ (run-command ed 'lsp-diagnostics)
+ (define diags (for/first ([b (in-list (editor-buffers ed))]
+                           #:when (string=? (buffer-name b) "*Diagnostics*"))
+                 b))
+ (check-true (string-contains? (buffer-text diags) "a.rkt:2:1: this name means nothing"))
+ ;; The server is a program, so the test stops it rather than leaking it.
+ (run-command ed 'lsp-stop))
 

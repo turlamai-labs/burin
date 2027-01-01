@@ -182,6 +182,35 @@ gets an error, not text. The value of the slot point is that a plugin's UI is
 data — text — so the page, the renderer and the tests need no plugin-specific
 path.
 
+## A language server, asked questions
+
+`core/lsp.rkt` is a JSON-RPC client, not a language implementation. A message is
+a `Content-Length` header, a blank line and that many bytes; `lsp-decode` returns
+the frames it can read and leaves a partial one for the next read, so a read that
+split a message is not an error. Requests carry an id and are answered or not;
+notifications carry none and are collected.
+
+The editor asks two things it can show without a UI of its own: `M-x
+lsp-definition` opens the file the server names and puts point on the line, and
+`M-x lsp-hover` puts what the name means into `*Hover*` — leaving point in the
+file, since an answer is worth keeping but not worth leaving your code for.
+`M-x lsp-diagnostics` lists what the server published. Those diagnostics join the
+same error list a build fills, so `M-g n` walks them without learning anything
+new. The server is started on demand from `BURIN_LSP` (`M-x language-server`),
+one per editor, told the whole buffer each time rather than a diff, and stopped
+with `M-x lsp-stop`.
+
+Two details are worth naming. URIs are percent-encoded byte by byte, so a file
+name in Chinese survives the trip in both directions. And a server's error
+stream is read to the end by a thread of its own: a full pipe would stop the
+server, and a server that dies without a word is the hardest kind to explain —
+its last words are used in the error message instead.
+
+Positions are buffer columns, not UTF-16 code units, so a line holding an emoji
+or wide characters can land a column or two off. Full incremental sync and UTF-16
+offsets are the price of a protocol layer; the editor pays the small part of it
+and says so here rather than pretending otherwise.
+
 ## A terminal, without an event loop
 
 The editor has no loop: it renders when a request arrives. A terminal therefore
