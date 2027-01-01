@@ -20,6 +20,7 @@
          editor-other-window!
          editor-delete-window!
          editor-delete-other-windows!
+         editor-resize-window!
          editor-echo
          editor-kill!
          editor-kill-ring-head
@@ -86,16 +87,25 @@
 ;; editor moves point through the buffer interface.
 (struct window (buffer top) #:mutable #:transparent)
 
-;; Windows form a tree: a leaf is a window, ('h w ...) puts windows side by
-;; side, ('v w ...) stacks them. Splits divide their rectangle evenly, which is
-;; the whole layout algorithm.
-(define (window-leaf? x) (window? x))
+;; Windows form a tree: a leaf is a window, ('h kid ...) puts children side by
+;; side, ('v kid ...) stacks them. A kid is a weight and a node, so a split can
+;; be resized without rebuilding the tree; equal weights divide their rectangle
+;; evenly, which is what a fresh split gets.
+(define (window-kid node [weight 1]) (cons weight node))
+(define (kid-weight kid) (car kid))
+(define (kid-node kid) (cdr kid))
+
 (define (window-tree? x)
-  (or (window? x) (and (pair? x) (memq (car x) '(h v)) (andmap window-tree? (cdr x)))))
+  (or (window? x)
+      (and (pair? x)
+           (memq (car x) '(h v))
+           (andmap (lambda (kid)
+                     (and (pair? kid) (real? (car kid)) (window-tree? (cdr kid))))
+                   (cdr x)))))
 
 (define (window-tree-windows t)
   (cond [(window? t) (list t)]
-        [else (append* (map window-tree-windows (cdr t)))]))
+        [else (append* (map (lambda (kid) (window-tree-windows (kid-node kid))) (cdr t)))]))
 
 (struct editor (buffers        ; (listof buffer), most recent first
                 layout         ; window tree
@@ -153,10 +163,42 @@
 
 ;; ---- panes ----
 ;;
-;; A pane is the rectangle one window occupies. Splits divide their rectangle
-;; evenly, keeping one blank column between side-by-side panes so the boundary
-;; is visible without a border glyph. Vertical neighbours are already separated
-;; by their mode lines.
+;; A pane is the rectangle one window occupies. Splits divide their rectangle in
+;; proportion to their kids' weights, keeping one blank column between side-by-
+;; side panes so the boundary is visible without a border glyph. Vertical
+;; neighbours are already separated by their mode lines.
+
+(define (share total weights)
+  ;; -> (listof exact-nonnegative-integer), at least 1 each, summing to total.
+  ;; Largest remainder, so equal weights give exactly the even split: the extra
+  ;; cell of an odd rectangle goes to the first pane.
+  (define n (length weights))
+  (cond
+    [(zero? n) '()]
+    [(<= total n) (for/list ([i (in-range n)]) (if (< i total) 1 0))]
+    [else
+     (define sum (apply + weights))
+     (define exact (for/list ([wt (in-list weights)]) (* total (/ wt sum))))
+     (define base (for/list ([x (in-list exact)]) (max 1 (inexact->exact (floor x)))))
+     (define target (- total (apply + base)))
+     (cond
+       [(< target 0)
+        ;; Every pane claimed at least one cell and there are more claims than
+        ;; cells: take cells back from the widest claims first.
+        (define order (sort (for/list ([i (in-range n)]) i)
+                            > #:key (lambda (i) (list-ref base i))))
+        (for/fold ([sizes base]) ([i (in-list order)])
+          (if (and (> (apply + sizes) total) (> (list-ref sizes i) 1))
+              (list-set sizes i (sub1 (list-ref sizes i)))
+              sizes))]
+       [else
+        ;; The remainder goes to the largest fractions.
+        (define order (sort (for/list ([i (in-naturals)] [x (in-list exact)])
+                              (cons i (- x (floor x))))
+                            > #:key cdr))
+        (for/fold ([sizes base]) ([k (in-range target)])
+          (define i (car (list-ref order (modulo k n))))
+          (list-set sizes i (add1 (list-ref sizes i))))])]))
 
 (define (pane-rects tree x y w h)
   (cond
@@ -166,23 +208,23 @@
      (define kids (cdr tree))
      (define n (length kids))
      (define gap (if (eq? dir 'h) 1 0))
-     (if (= n 0)
-         '()
-         (let* ([total (if (eq? dir 'h) (- w (* (sub1 n) gap)) h)]
-                [base (quotient total n)]
-                [extra (remainder total n)])
-           (let loop ([ks kids] [i 0] [pos (if (eq? dir 'h) x y)] [out '()])
-             (cond
-               [(empty? ks) (reverse out)]
-               [else
-                (define size (+ base (if (< i extra) 1 0)))
-                (define sub (if (eq? dir 'h)
-                                (pane-rects (car ks) pos y size h)
-                                (pane-rects (car ks) x pos w size)))
-                (loop (cdr ks)
-                      (add1 i)
-                      (+ pos size (if (eq? dir 'h) gap 0))
-                      (append (reverse sub) out))]))))]))
+     (cond
+       [(zero? n) '()]
+       [else
+        (define total (max 0 (if (eq? dir 'h) (- w (* (sub1 n) gap)) h)))
+        (define sizes (share total (map kid-weight kids)))
+        (let loop ([ks kids] [ss sizes] [pos (if (eq? dir 'h) x y)] [out '()])
+          (cond
+            [(empty? ks) (reverse out)]
+            [else
+             (define size (car ss))
+             (define sub (if (eq? dir 'h)
+                             (pane-rects (kid-node (car ks)) pos y size h)
+                             (pane-rects (kid-node (car ks)) x pos w size)))
+             (loop (cdr ks)
+                   (cdr ss)
+                   (+ pos size (if (eq? dir 'h) gap 0))
+                   (append (reverse sub) out))]))])]))
 
 (define (editor-panes ed)
   (pane-rects (editor-layout ed) 0 0 (editor-width ed)
@@ -203,17 +245,21 @@
   (define w (editor-cur-window ed))
   (define twin (window (window-buffer w) (window-top w)))
   (define tag (if (eq? direction 'h) 'h 'v))
-  (define (walk tree)
+  (define (walk node)
+    ;; -> a node: the same rectangle with w replaced by w and its twin.
     (cond
-      [(eq? tree w) (list tag w twin)]
-      [(window? tree) tree]
+      [(eq? node w) (list tag (window-kid w) (window-kid twin))]
+      [(window? node) node]
       [else
-       ;; Keep the tree flat: splitting inside a split of the same direction
-       ;; extends it instead of nesting.
-       (define kids (map walk (cdr tree)))
-       (if (eq? (car tree) tag)
-           (cons tag (append* (map (lambda (k) (if (and (pair? k) (eq? (car k) tag)) (cdr k) (list k))) kids)))
-           (cons (car tree) kids))]))
+       ;; A kid that is a split of the same direction is spread into this one
+       ;; instead of nesting, and the weights multiply so the shares survive.
+       (define (rewrite kid)
+         (define inner (walk (kid-node kid)))
+         (if (and (pair? inner) (eq? (car inner) tag))
+             (for/list ([k (in-list (cdr inner))])
+               (window-kid (kid-node k) (* (kid-weight kid) (kid-weight k))))
+             (list (window-kid inner (kid-weight kid)))))
+       (cons (car node) (append* (map rewrite (cdr node))))]))
   (set-editor-layout! ed (walk (editor-layout ed)))
   (set-editor-cur-window! ed twin)
   (void))
@@ -232,27 +278,97 @@
   (cond
     [(<= (length all) 1) #f]
     [else
-     (define (walk tree)
-       ;; Returns a tree with the window removed, or #f when nothing is left.
+     (define (walk node)
+       ;; -> the kids that survive, carrying their weights; an empty list means
+       ;; nothing is left of this node.
        (cond
-         [(window? tree) (and (not (eq? tree w)) tree)]
+         [(window? node) (if (eq? node w) '() (list (window-kid node)))]
          [else
-          (define kids (filter values (map walk (cdr tree))))
+          (define kids
+            (append* (for/list ([kid (in-list (cdr node))])
+                       (for/list ([inner (in-list (walk (kid-node kid)))])
+                         (window-kid (kid-node inner)
+                                     (* (kid-weight kid) (kid-weight inner)))))))
           (cond
-            [(null? kids) #f]
-            [(null? (cdr kids)) (car kids)]   ; a split with one child is just that child
-            [else (cons (car tree) kids)])]))
-     (define reduced (walk (editor-layout ed)))
-     (define rest (filter (lambda (x) (not (eq? x w))) all))
-     (set-editor-layout! ed reduced)
-     (set-editor-cur-window! ed (car rest))
-     #t]))
+            [(null? kids) '()]
+            [(null? (cdr kids)) kids]   ; a split with one child is that child
+            [else (list (cons (car node) kids))])]))
+     (define result (walk (editor-layout ed)))
+     (cond
+       [(null? result) #f]
+       [else
+        (set-editor-layout! ed (if (null? (cdr result)) (kid-node (car result)) (cons 'v result)))
+        (define rest (filter (lambda (x) (not (eq? x w))) all))
+        (set-editor-cur-window! ed (car rest))
+        #t])]))
 
 (define (editor-delete-other-windows! ed)
   (define w (editor-cur-window ed))
   (when (> (length (editor-windows ed)) 1)
     (set-editor-layout! ed w)
     (void)))
+
+;; ---- resizing ----
+;;
+;; A resize is a change of one kid's weight, solved so that kid occupies exactly
+;; the cells asked for while its neighbours keep theirs. Refusing is a real
+;; answer: a pane cannot be grown out of a neighbour that has nothing to give.
+
+(define (editor-replace-node tree target replacement)
+  (cond
+    [(eq? tree target) replacement]
+    [(window? tree) tree]
+    [else (cons (car tree)
+                (for/list ([kid (in-list (cdr tree))])
+                  (window-kid (editor-replace-node (kid-node kid) target replacement)
+                              (kid-weight kid))))]))
+
+(define (editor-resize-window! ed delta direction)
+  ;; direction 'v changes the height, 'h the width. -> #t when cells moved.
+  (define w (editor-cur-window ed))
+  (define (holds? node) (and (memq w (window-tree-windows node)) #t))
+  (define (find node)
+    ;; -> (list split index) for the nearest ancestor split in `direction`.
+    (cond
+      [(window? node) #f]
+      [(eq? (car node) direction)
+       (define i (for/first ([kid (in-list (cdr node))] [i (in-naturals)]
+                             #:when (holds? (kid-node kid)))
+                   i))
+       (and i (list node i))]
+      [else
+       (define kid (for/first ([kid (in-list (cdr node))] #:when (holds? (kid-node kid))) kid))
+       (and kid (find (kid-node kid)))]))
+  (define found (find (editor-layout ed)))
+  (cond
+    [(not found) #f]
+    [else
+     (define split (car found))
+     (define i (cadr found))
+     (define kids (cdr split))
+     (define extent (if (eq? direction 'h)
+                        (editor-width ed)
+                        (max 2 (- (editor-height ed) 1))))
+     (define total (- extent (if (eq? direction 'h) (sub1 (length kids)) 0)))
+     (define sizes (share total (map kid-weight kids)))
+     (define here (list-ref sizes i))
+     (define j (if (< i (sub1 (length kids))) (add1 i) (sub1 i)))
+     (define there (list-ref sizes j))
+     (define wanted (+ here delta))
+     (cond
+       [(or (< wanted 1) (< (- there delta) 1)) #f]
+       [else
+        (define sum (apply + (map kid-weight kids)))
+        (define old-weight (kid-weight (list-ref kids i)))
+        ;; The weight that makes this kid occupy `wanted` of `total`, its
+        ;; neighbours unchanged: wanted / (total - wanted) = w' / (sum - w).
+        (define new-weight (* (/ (* wanted 1.0) (- total wanted)) (- sum old-weight)))
+        (define updated
+          (cons (car split)
+                (for/list ([kid (in-list kids)] [k (in-naturals)])
+                  (window-kid (kid-node kid) (if (= k i) new-weight (kid-weight kid))))))
+        (set-editor-layout! ed (editor-replace-node (editor-layout ed) split updated))
+        #t])]))
 
 ;; ---- echo ----
 
@@ -341,4 +457,5 @@
   (define n (add1 (editor-scratch-count ed)))
   (set-editor-scratch-count! ed n)
   (if (= n 1) "*scratch*" (format "*scratch*<~a>" n)))
+
 

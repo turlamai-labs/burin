@@ -135,17 +135,27 @@ the result is capped so a huge repository cannot flood a buffer.
 ## Windows and layout
 
 Windows are a tree in the editor state, not a part of the page: a leaf is
-`(window buffer top)` and a split is `('h w ...)` or `('v w ...)`. Splits divide
-their rectangle evenly, which is the whole layout algorithm, and `core/state.rkt`
-turns the tree into rectangles (`pane-rects`). Each pane paints its own text rows
-and its own mode line, and only the active window paints a cursor, so two panes
-on the same file stay distinguishable.
+`(window buffer top)` and a split is `('h kid ...)` or `('v kid ...)`, where a kid
+is a weight and a node. Splits divide their rectangle in proportion to those
+weights, and `core/state.rkt` turns the tree into rectangles (`pane-rects`); a
+fresh split gets equal weights, so it divides evenly, and the extra cell of an odd
+rectangle goes to the first pane. Each pane paints its own text rows and its own
+mode line, and only the active window paints a cursor, so two panes on the same
+file stay distinguishable.
 
 `C-x 2` and `C-x 3` split below and right, `C-x o` moves between windows, and
 `C-x 0` / `C-x 1` close one or all others. Point stays in the buffer, so two
 windows on one buffer share it; the split is useful because the second pane can
 be pointed at another file. The frame reports a `panes` array for tests, but the
 page needs nothing new: it already paints runs at absolute coordinates.
+
+`C-x ^` makes the current pane a row taller, `C-x }` and `C-x {` make it wider or
+narrower; `M-x shrink-window` is the shorter direction, and a prefix count is how
+many cells. A resize is one kid's weight solved so that kid occupies exactly the
+cells asked for while its neighbours keep theirs — the layout is still proportional,
+so the same pane keeps its share when the window itself is resized. Refusing is a
+real answer: a pane cannot grow out of a neighbour with nothing to give, and the
+frame is not allowed to shrink a pane to nothing.
 
 ## Running commands
 

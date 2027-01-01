@@ -8,6 +8,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/) and
 
 ### Added
 
+- Window resizing: `C-x ^` makes the current pane a row taller, `C-x }` and
+  `C-x {` wider and narrower, and `M-x shrink-window` shorter; a prefix count is
+  how many cells. Splits now carry a weight per child instead of dividing evenly,
+  so a pane keeps the share you gave it when the window itself changes size, and
+  a pane is never shrunk to nothing.
 - `M-x occur` lists the lines of the current buffer that match a regexp, in
   `*Occur*` with line numbers. The list is the same one `M-g n` / `M-g p` walk,
   and a jump stays inside the buffer it came from, so occur works in a buffer

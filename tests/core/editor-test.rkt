@@ -289,6 +289,37 @@
  (check-equal? (length (editor-panes ed)) 1))
 
 (test-case
+ "a pane can be resized, and never past its neighbour"
+ (define ed (make-burin-editor (make-buffer "x" #:name "test") #:width 100 #:height 20))
+ (define (widths) (map (lambda (r) (list-ref r 3)) (editor-panes ed)))
+ (define (heights) (map (lambda (r) (list-ref r 4)) (editor-panes ed)))
+ (run-command ed 'split-window-right)
+ (check-equal? (widths) '(50 49))
+ ;; The split's second pane is the current one, so it is the one that grows.
+ (keys! ed "C-x" "}")
+ (check-equal? (widths) '(49 50))
+ (run-command ed 'enlarge-window-horizontally 4)
+ (check-equal? (widths) '(45 54))
+ (check-equal? (editor-last-message ed) "Enlarged by 4 cells")
+ (run-command ed 'shrink-window-horizontally 2)
+ (check-equal? (widths) '(47 52))
+ (check-equal? (editor-last-message ed) "Shrank by 2 cells")
+ ;; There is no vertical split, so there are no rows to take.
+ (run-command ed 'enlarge-window)
+ (check-equal? (editor-last-message ed) "No pane to take rows from")
+ (run-command ed 'delete-window)
+ (run-command ed 'split-window-below)
+ (check-equal? (heights) '(10 9))
+ (run-command ed 'enlarge-window 3)
+ (check-equal? (heights) '(7 12))
+ (run-command ed 'shrink-window 4)
+ (check-equal? (heights) '(11 8))
+ ;; The neighbour only has so much: asking for all of it is refused.
+ (run-command ed 'shrink-window 100)
+ (check-equal? (editor-last-message ed) "No rows to give")
+ (check-equal? (heights) '(11 8)))
+
+(test-case
  "M-x project-tree shows the tree beside the code and open-at-point follows it"
  (define dir (make-temporary-file "burin-tree-ed-~a" 'directory))
  (make-directory* (build-path dir "core"))
