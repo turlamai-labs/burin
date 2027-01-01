@@ -247,6 +247,10 @@
                       (cons 'b 'switch-buffer)
                       (cons 'k 'kill-buffer)
                       (cons 'u 'undo)
+                      ;; Keyboard macros, in the keys Emacs has always used.
+                      (cons 'lparen 'start-kbd-macro)
+                      (cons 'rparen 'end-kbd-macro)
+                      (cons 'e 'call-last-kbd-macro)
                       (cons '2 'split-window-below)
                       (cons '3 'split-window-right)
                       (cons 'o 'other-window)
@@ -459,6 +463,7 @@
        (editor-option-set! ed 'search-matches
                            (for/list ([d (in-list diagnostics)]) (list (car d) (cadr d) (cadddr d))))
        (editor-option-set! ed 'search-root dir)
+       (editor-option-set! ed 'search-buffer #f)
        (editor-option-set! ed 'search-index -1))
      (editor-echo ed
                   (cond
@@ -608,14 +613,18 @@
 
 (define (editor-lsp-absorb! ed l)
   ;; A server publishes diagnostics whenever it likes, not only in answers. What
-  ;; arrived goes into the same error list a build fills, so M-g n walks it.
+  ;; arrived goes into the same error list a build fills, so M-g n walks it. The
+  ;; server counts lines and columns from zero; that list counts lines from one.
   (define ds (lsp-take-diagnostics! l))
   (when (pair? ds)
     (define root (buffer-directory ed))
-    (editor-option-set! ed 'diagnostics ds)
+    (define shown (for/list ([d (in-list ds)])
+                    (list (car d) (add1 (cadr d)) (add1 (caddr d)) (cadddr d))))
+    (editor-option-set! ed 'diagnostics shown)
     (editor-option-set! ed 'search-matches
-                        (for/list ([d (in-list ds)]) (list (car d) (cadr d) (cadddr d))))
+                        (for/list ([d (in-list shown)]) (list (car d) (cadr d) (cadddr d))))
     (editor-option-set! ed 'search-root root)
+    (editor-option-set! ed 'search-buffer #f)
     (editor-option-set! ed 'search-index -1))
   ds)
 
@@ -686,9 +695,7 @@
     [else
      (editor-show-buffer! ed "*Diagnostics*"
                           (string-join
-                           (for/list ([d (in-list ds)])
-                             ;; The server counts from zero; people count from one.
-                             (diagnostic-line (list (car d) (add1 (cadr d)) (add1 (caddr d)) (cadddr d))))
+                           (for/list ([d (in-list ds)]) (diagnostic-line d))
                            "\n"))
      (editor-echo ed (format "~a diagnostic~a" (length ds) (if (= 1 (length ds)) "" "s")))]))
 
@@ -1061,6 +1068,7 @@
        [else
         (editor-option-set! ed 'search-matches matches)
         (editor-option-set! ed 'search-root root)
+        (editor-option-set! ed 'search-buffer #f)
         (editor-option-set! ed 'search-index 0)
         (define header (format "~a for ~a in ~a" (match-count-label (length matches))
                                pattern (path->string root)))
@@ -1072,10 +1080,16 @@
 (define (editor-jump-to-match! ed index)
   (define matches (editor-option-ref ed 'search-matches '()))
   (define root (editor-option-ref ed 'search-root (current-directory)))
+  (define same (editor-option-ref ed 'search-buffer #f))
   (when (and (pair? matches) (>= index 0) (< index (length matches)))
     (define m (list-ref matches index))
-    (define path (build-path root (car m)))
-    (editor-open-file! ed path)
+    ;; A match from `occur` is in this buffer, which may have no file at all; one
+    ;; from ripgrep or a build is in a file to open.
+    (cond
+      [same (when (for/or ([b (in-list (editor-buffers ed))]) (equal? (buffer-name b) same))
+              (editor-switch-buffer! ed same))]
+      [else (define path (car m))
+            (editor-open-file! ed (if (absolute-path? path) path (build-path root path)))])
     (define p (match-position m))
     (buffer-point-set! (buf ed) (car p) (cdr p))
     (editor-ensure-visible! ed)
@@ -1104,6 +1118,58 @@
     [(null? matches) (editor-echo ed "No search results; run project-search first")]
     [(< index 0) (editor-echo ed "No previous match")]
     [else (editor-jump-to-match! ed index)]))
+
+;; ---------------- occur: this buffer, line by line ----------------
+;;
+;; ripgrep answers "where in the project"; occur answers "where in this file".
+;; The lines go into `*Occur*` and join the same list M-g n walks, with one
+;; difference: the places are in a buffer that may have no file at all, so the
+;; jump stays inside the buffer it came from rather than opening a path.
+
+(define (regexp-or-false text)
+  (with-handlers ([exn:fail? (lambda (e) #f)])
+    (regexp text)))
+
+(define (number-padded n width)
+  (define s (number->string n))
+  (string-append (make-string (max 0 (- width (string-length s))) #\space) s))
+
+(define (editor-occur! ed pattern)
+  (define rx (regexp-or-false pattern))
+  (cond
+    [(not rx) (editor-echo ed (format "Not a regular expression: ~a" pattern))]
+    [else
+     (define b (buf ed))
+     (define name (buffer-name b))
+     (define found (for/list ([i (in-range (buffer-line-count b))]
+                              #:when (regexp-match? rx (buffer-line b i)))
+                     i))
+     (cond
+       [(null? found) (editor-echo ed (format "No line matches ~a" pattern))]
+       [else
+        (define header (format "~a line~a in ~a"
+                               (length found) (if (= 1 (length found)) "" "s") name))
+        (editor-option-set! ed 'search-matches
+                            (for/list ([i (in-list found)]) (list name (add1 i) 0)))
+        (editor-option-set! ed 'search-root (buffer-directory ed))
+        (editor-option-set! ed 'search-buffer name)
+        (editor-option-set! ed 'search-index 0)
+        (editor-show-buffer! ed "*Occur*"
+                             (string-join
+                              (cons header
+                                    (for/list ([i (in-list found)])
+                                      (format "~a: ~a" (number-padded (add1 i) 5) (buffer-line b i))))
+                              "\n"))
+        (editor-switch-buffer! ed name)
+        (editor-jump-to-match! ed 0)
+        (editor-echo ed (format "~a line~a" (length found)
+                                (if (= 1 (length found)) "" "s")))])]))
+
+(define-command occur (ed arg) "List the lines of this buffer that match a regexp."
+  (editor-minibuffer-start! ed "List lines matching: "
+                            (lambda (ed text)
+                              (unless (string=? text "") (editor-occur! ed text)))
+                            'read ""))
 
 (define-command replace (ed arg) "Replace every literal occurrence."
   (editor-minibuffer-start!
@@ -1280,6 +1346,7 @@
     compile shell-command
     terminal terminal-send racket-repl
     language-server lsp-definition lsp-hover lsp-diagnostics lsp-stop
+  occur start-kbd-macro end-kbd-macro call-last-kbd-macro
     split-window-below split-window-right other-window
     delete-window delete-other-windows
     search replace execute-command describe-command toggle-line-numbers save-and-quit
@@ -1321,6 +1388,56 @@
   (set-editor-last-cmd! ed name)
   (run-command ed name))
 
+;; ---------------- keyboard macros ----------------
+;;
+;; The keys themselves are recorded, not the commands they ran: a macro is the
+;; typing, and replaying it goes through the same dispatch as a person would, so
+;; a macro that opens the minibuffer still opens it on replay.
+
+(define (editor-record-key! ed k)
+  (define rec (editor-option-ref ed 'kbd-macro #f))
+  (when (and rec (not (editor-mini-active? ed)))
+    (editor-option-set! ed 'kbd-macro (append rec (list k)))))
+
+(define (editor-macro-trim! ed n)
+  ;; The keys that asked to stop are not part of the macro.
+  (define rec (editor-option-ref ed 'kbd-macro #f))
+  (when rec
+    (editor-option-set! ed 'kbd-macro
+                        (if (>= n (length rec)) '() (take rec (- (length rec) n))))))
+
+(define-command start-kbd-macro (ed arg) "Record the keys you type until C-x )."
+  (editor-option-set! ed 'kbd-macro '())
+  (editor-echo ed "Recording; C-x ) ends it"))
+
+(define-command end-kbd-macro (ed arg) "Stop recording and keep what you typed."
+  (define rec (editor-option-ref ed 'kbd-macro #f))
+  (cond
+    [(not rec) (editor-echo ed "Not recording")]
+    [else
+     (editor-option-set! ed 'kbd-macro #f)
+     (editor-option-set! ed 'kbd-last (if (null? rec) #f (list->vector rec)))
+     (editor-echo ed (if (null? rec)
+                         "An empty macro"
+                         (format "Recorded ~a key~a" (length rec)
+                                 (if (= 1 (length rec)) "" "s"))))]))
+
+(define-command call-last-kbd-macro (ed arg) "Replay the keys of the last macro."
+  (define keys (editor-option-ref ed 'kbd-last #f))
+  (cond
+    [(not keys) (editor-echo ed "No macro recorded; C-x ( starts one")]
+    [else
+     (define times (if (and (number? arg) (> arg 0)) arg 1))
+     (define recording (editor-option-ref ed 'kbd-macro #f))
+     (editor-option-set! ed 'kbd-macro #f)   ; replaying is not recording
+     (for ([i (in-range times)])
+       (for ([k (in-vector keys)]) (editor-key! ed k)))
+     (when recording (editor-option-set! ed 'kbd-macro recording))
+     (editor-echo ed (format "Ran ~a key~a~a"
+                             (vector-length keys)
+                             (if (= 1 (vector-length keys)) "" "s")
+                             (if (> times 1) (format " x ~a" times) "")))]))
+
 (define (editor-key! ed k)
   (define spec (key-event-spec k))
   (cond
@@ -1331,12 +1448,17 @@
      (define target (keymaps-lookup (keymaps-for ed) seq))
      (cond
        [(eq? target 'prefix)
+        (editor-record-key! ed k)
         (set-editor-keys! ed (reverse seq))]
        [(symbol? target)
         (editor-clear-pending! ed)
+        (editor-record-key! ed k)
+        ;; Still-recording hands the stopping keys back before they are saved.
+        (when (eq? target 'end-kbd-macro) (editor-macro-trim! ed (length seq)))
         (editor-run! ed target)]
        [else
         (editor-clear-pending! ed)
+        (editor-record-key! ed k)
         ;; Not a keymap binding: the modal grammar gets it.
         (vim-key! ed k)])]))
 
@@ -1368,6 +1490,7 @@
      (set-editor-top! ed (max 0 (- (add1 line) text-h)))]
     [else (void)])
   ed)
+
 
 
 

@@ -258,6 +258,32 @@ not something it reimplements: `core/git.rkt` finds the repository, reads
 missing `git` or a directory that is not a repository is a message, never an
 error.
 
+## Occur, and the same list without a file
+
+`M-x occur` asks one buffer a question: which of your lines match this regexp.
+The answer goes into `*Occur*` with line numbers, but the list behind it is the
+same `search-matches` list a build and ripgrep fill, so `M-g n` and `M-g p` walk
+it without learning a second set of keys.
+
+The difference is where a match lives. Build and ripgrep matches are files to
+open; occur matches are lines of the buffer you are in, which may be `*scratch*`
+and have no file at all. The list therefore carries an optional `search-buffer`:
+when it is set, a jump switches to that buffer instead of opening a path, and
+every command that fills the list from files clears it.
+
+## Keyboard macros: record the typing, not the commands
+
+`C-x (` records, `C-x )` stops, `C-x e` replays; a count replays it that many
+times. What is recorded is the key events themselves, in `editor-key!`, so a
+macro that opens the minibuffer opens it again on replay — the commands are never
+replayed, the typing is. The two keys that stopped the recording are trimmed
+from the end, since they were the request to stop rather than part of the work.
+
+Recording is off during replay, so a macro that ends with `C-x e` does not record
+itself into itself. Keys typed into an active minibuffer are not recorded either:
+what a macro should contain is the key that opened the minibuffer, not the text
+you happened to type into it.
+
 ## Testing
 
 | Layer | Test | Runs in |
