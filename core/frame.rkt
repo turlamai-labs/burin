@@ -24,6 +24,7 @@
 (require racket/list
          racket/vector
          "buffer.rkt"
+         "highlight.rkt"
          "modes.rkt"
          "state.rkt"
          "width.rkt")
@@ -131,6 +132,18 @@
 
 (define (digit-count n) (string-length (number->string (max 1 n))))
 
+(define (visual-columns text start)
+  ;; Column of every character index in `text`, plus one past the end, so a
+  ;; highlighted span can be painted where the tabs actually put it.
+  (define out (make-vector (add1 (string-length text)) start))
+  (for ([i (in-range (string-length text))])
+    (define c (vector-ref out i))
+    (vector-set! out (add1 i)
+                 (if (char=? (string-ref text i) #\tab)
+                     (* 8 (add1 (quotient c 8)))
+                     (+ c (char-width (string-ref text i))))))
+  out)
+
 (define (render-pane! s rect ed active?)
   (define-values (win x y w h) (apply values rect))
   (define b (window-buffer win))
@@ -153,11 +166,14 @@
          (define label (number->string (add1 line)))
          (screen-put-text! s gy (+ x (- digits (string-length label))) label 'gutter))
        (screen-put-text! s gy (+ x gutter) raw 'default)
-       (define visual-col
-         (for/fold ([c (+ x gutter)]) ([i (in-range 0 (min cur-col (string-length raw)))])
-           (if (char=? (string-ref raw i) #\tab)
-               (* 8 (add1 (quotient c 8)))
-               (+ c (char-width (string-ref raw i))))))
+       ;; Colour is applied over the plain paint, so tabs and wide characters
+       ;; are already in place and only the attribute of a span changes.
+       (define cols (visual-columns raw (+ x gutter)))
+       (define lang (language-for-path (buffer-path b)))
+       (for ([span (in-list (highlight-line raw lang))])
+         (define-values (from to attr) (apply values span))
+         (screen-put-text! s gy (vector-ref cols from) (substring raw from to) attr))
+       (define visual-col (vector-ref cols (min cur-col (string-length raw))))
        (when (and active? (= line cur-line))
          (define ch (if (< cur-col (string-length raw)) (string-ref raw cur-col) #\space))
          ;; A tab is already painted as spaces; the cursor must not repaint it
