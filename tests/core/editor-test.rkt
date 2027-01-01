@@ -13,6 +13,7 @@
          "../../core/frame.rkt"
          "../../core/git.rkt"
          "../../core/keys.rkt"
+         "../../core/session.rkt"
          "../../core/state.rkt")
 
 (define (new-ed [text ""])
@@ -317,6 +318,20 @@
                  (hash-ref r 'attr)))
  (check-not-false (member "comment" attrs))
  (check-not-false (member "keyword" attrs)))
+
+(test-case
+ "opening a file remembers it, and quitting saves the session"
+ (define dir (make-temporary-file "burin-sess-~a" 'directory))
+ (putenv "BURIN_STATE" (path->string dir))
+ (define file (build-path dir "kept.rkt"))
+ (call-with-output-file file #:exists 'truncate (lambda (out) (display "(define x 1)\n" out)))
+ (define ed (new-ed "x"))
+ (editor-open-file! ed file)
+ (check-equal? (recent-load) (list (path->string (path->complete-path file))))
+ (run-command ed 'recent-files)
+ (check-equal? (buffer-name (editor-current-buffer ed)) "*Recent*")
+ (editor-quit! ed #t)
+ (check-equal? (session-load) (list (path->string (path->complete-path file)))))
 
 (test-case
  "M-y rotates the kill ring"
