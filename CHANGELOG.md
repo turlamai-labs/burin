@@ -8,6 +8,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/) and
 
 ### Added
 
+- `M-x occur` lists the lines of the current buffer that match a regexp, in
+  `*Occur*` with line numbers. The list is the same one `M-g n` / `M-g p` walk,
+  and a jump stays inside the buffer it came from, so occur works in a buffer
+  that has no file at all.
+- Keyboard macros: `C-x (` starts recording, `C-x )` stops, `C-x e` replays, and
+  a count replays it that many times. The keys themselves are recorded and
+  replayed through the same dispatch, so a macro that opens the minibuffer opens
+  it again; recording is off during replay, so a macro cannot record itself.
 - Language servers: `M-x language-server` (or `BURIN_LSP`) starts one,
   `M-x lsp-definition` goes to the file and line it names, `M-x lsp-hover` puts
   what a name means into `*Hover*` without leaving the file, and `M-x

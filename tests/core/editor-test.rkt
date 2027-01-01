@@ -632,6 +632,57 @@
                            #:when (string=? (buffer-name b) "*Diagnostics*"))
                  b))
  (check-true (string-contains? (buffer-text diags) "a.rkt:2:1: this name means nothing"))
+ ;; And it is a place to go: M-g n lands on the line the server counted from
+ ;; zero and this editor counts from one.
+ (run-command ed 'next-error)
+ (check-equal? (buffer-name (editor-current-buffer ed)) "a.rkt")
+ (check-equal? (buffer-point-line (editor-current-buffer ed)) 1)
  ;; The server is a program, so the test stops it rather than leaking it.
  (run-command ed 'lsp-stop))
+
+(test-case
+ "occur lists this buffer's lines, and M-g n walks them without a file"
+ (define ed (new-ed "#lang racket/base\n(define foo 1)\nbar\n(define baz foo)\n"))
+ (run-command ed 'occur)
+ (for ([c (in-list '("f" "o" "o"))]) (editor-key-string! ed c))
+ (editor-key-string! ed "return")
+ (check-equal? (editor-last-message ed) "2 lines")
+ ;; The list is in a buffer of its own...
+ (define occur-buffer (for/first ([b (in-list (editor-buffers ed))]
+                                 #:when (string=? (buffer-name b) "*Occur*"))
+                       b))
+ (check-true (string-contains? (buffer-text occur-buffer) "2 lines in test"))
+ (check-true (string-contains? (buffer-text occur-buffer) "    2: (define foo 1)"))
+ ;; ...and point is back on the first match, in the buffer occur came from.
+ (check-equal? (buffer-name (editor-current-buffer ed)) "test")
+ (check-equal? (line ed) 1)
+ (run-command ed 'next-error)
+ (check-equal? (line ed) 3)
+ (run-command ed 'previous-error)
+ (check-equal? (line ed) 1)
+ ;; A pattern that is not a regexp is a message, not a crash.
+ (run-command ed 'occur)
+ (for ([c (in-list '("("))]) (editor-key-string! ed c))
+ (editor-key-string! ed "return")
+ (check-true (string-contains? (editor-last-message ed) "Not a regular expression")))
+
+(test-case
+ "a keyboard macro is the keys you typed, replayed through the same dispatch"
+ (define ed (new-ed "abcdef"))
+ (keys! ed "C-x" "(")
+ (check-true (string-contains? (editor-last-message ed) "Recording"))
+ ;; One key is enough to see the mechanism: x deletes the character under point.
+ (keys! ed "x")
+ (keys! ed "C-x" ")")
+ (check-equal? (editor-last-message ed) "Recorded 1 key")
+ (check-equal? (text ed) "bcdef")
+ (keys! ed "C-x" "e")
+ (check-equal? (text ed) "cdef")
+ ;; And a count replays it that many times.
+ (run-command ed 'call-last-kbd-macro 2)
+ (check-equal? (text ed) "ef")
+ (check-equal? (editor-last-message ed) "Ran 1 key x 2")
+ ;; A count of one is not mentioned, because there is nothing to mention.
+ (run-command ed 'call-last-kbd-macro)
+ (check-equal? (editor-last-message ed) "Ran 1 key"))
 
