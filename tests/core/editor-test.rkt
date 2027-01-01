@@ -590,3 +590,8 @@
  (settle! "got ping")
  (terminal-close! (editor-option-ref ed 'terminal #f)))
 
+(test-case
+ "the REPL is a command, next to the terminal it runs in"
+ (check-true (command-exists? 'racket-repl))
+ (check-true (string-contains? (command-doc 'racket-repl) "REPL")))
+
