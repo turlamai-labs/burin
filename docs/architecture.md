@@ -99,6 +99,20 @@ character occupies two cells and a zero-width mark none. If the two tables
 disagree, the row drifts after the first wide character, so a change to one is
 a change to the other.
 
+## Highlighting
+
+Colour is an attribute per run, so it costs the page nothing: `core/highlight.rkt`
+returns the spans of a line that are not plain text — comments, strings,
+numbers, parens and a keyword list — and the renderer paints them over the plain
+line at the columns the tabs actually put them in. A language is chosen from the
+file name and only decides comment syntax, whether `'` starts a string, and which
+keywords are in play; one keyword table serves every dialect, because a lisp word
+that is also a C word costs nothing to colour twice.
+
+There is deliberately no parser here: a half-typed string must not paint the rest
+of the file, and a full grammar per language belongs in a plugin, not in the
+renderer.
+
 ## Project tree
 
 `M-x project-tree` puts the project's files in a pane beside the code. The tree

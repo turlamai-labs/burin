@@ -1,4 +1,4 @@
-#lang racket/base
+﻿#lang racket/base
 ;; Behavior tests for the modal grammar and the command layer, driven through
 ;; the same key entry point the page uses.
 
@@ -307,6 +307,18 @@
    (check-equal? (buffer-name (editor-current-buffer ed)) "one.rkt")))
 
 (test-case
+ "a comment in a Racket file reaches the page as a coloured run"
+ (define dir (make-temporary-file "burin-hl-~a" 'directory))
+ (define path (build-path dir "hl.rkt"))
+ (call-with-output-file path #:exists 'truncate
+   (lambda (out) (display "(define x 1) ; note\n" out)))
+ (define ed (make-burin-editor (make-buffer "(define x 1) ; note\n" #:name "hl.rkt" #:path path)))
+ (define attrs (for/list ([r (in-list (hash-ref (render-frame ed) 'runs))])
+                 (hash-ref r 'attr)))
+ (check-not-false (member "comment" attrs))
+ (check-not-false (member "keyword" attrs)))
+
+(test-case
  "M-y rotates the kill ring"
  (define ed (new-ed ""))
  (editor-kill! ed "one")
@@ -461,3 +473,4 @@
  (check-equal? (length (filter (lambda (b) (string=? (buffer-name b) "*Plugins*"))
                                 (editor-buffers ed)))
                1))
+

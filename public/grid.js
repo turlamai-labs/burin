@@ -18,8 +18,10 @@ let palette = {};
 
 function loadPalette() {
   palette = dark.matches
-    ? { surface: '#1e1f22', ink: '#e8eaed', dim: '#9aa0a6', accent: '#8ab4f8', modeBg: '#2c2e33', modeInk: '#e8eaed' }
-    : { surface: '#ffffff', ink: '#202124', dim: '#6b7280', accent: '#1a73e8', modeBg: '#e8eaed', modeInk: '#202124' };
+    ? { surface: '#1e1f22', ink: '#e8eaed', dim: '#9aa0a6', accent: '#8ab4f8', modeBg: '#2c2e33', modeInk: '#e8eaed',
+        string: '#a5d6a7', keyword: '#c792ea', number: '#f0b37e' }
+    : { surface: '#ffffff', ink: '#202124', dim: '#6b7280', accent: '#1a73e8', modeBg: '#e8eaed', modeInk: '#202124',
+        string: '#1e8e3e', keyword: '#7b1fa2', number: '#b45309' };
   document.body.style.background = palette.surface;
 }
 
@@ -56,6 +58,11 @@ function styleOf(attr) {
     case 'cursor': return { bg: palette.accent, fg: palette.surface };
     case 'mode-line': return { bg: palette.modeBg, fg: palette.modeInk };
     case 'gutter': return { bg: null, fg: palette.dim };
+    case 'comment': return { bg: null, fg: palette.dim };
+    case 'string': return { bg: null, fg: palette.string };
+    case 'keyword': return { bg: null, fg: palette.keyword };
+    case 'number': return { bg: null, fg: palette.number };
+    case 'paren': return { bg: null, fg: palette.dim };
     default: return { bg: null, fg: palette.ink };
   }
 }

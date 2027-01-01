@@ -8,6 +8,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/) and
 
 ### Added
 
+- Syntax highlighting: comments, strings, numbers, parens and keywords are
+  coloured runs, with the dialect chosen from the file name. `core/highlight.rkt`
+  is a pure function from a line to spans and needs no parser.
 - `M-x project-tree` opens the project's files in a pane beside the code;
   `M-x open-at-point` on a line opens that file. Skipped directories, path
   separators and the entry cap live in `core/tree.rkt`.
