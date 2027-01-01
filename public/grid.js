@@ -112,6 +112,21 @@ function applyFrame(next) {
   frame = next;
   paint(next.runs);
   modeLine.textContent = `${next.cursor.mode} mode, line ${next.cursor.line + 1}, column ${next.cursor.col + 1}`;
+  // A terminal prints while nobody types, so the page has to look on its own.
+  // The flag comes from the core: polling stops the moment no terminal is live.
+  setLive(!!next.live);
+}
+
+let liveTimer = 0;
+function setLive(on) {
+  if (on && !liveTimer) {
+    liveTimer = setInterval(() => {
+      send(async () => applyFrame(await glaze.api.frame()));
+    }, 200);
+  } else if (!on && liveTimer) {
+    clearInterval(liveTimer);
+    liveTimer = 0;
+  }
 }
 
 function fit() {

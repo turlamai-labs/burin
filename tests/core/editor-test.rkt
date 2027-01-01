@@ -15,7 +15,8 @@
          "../../core/keys.rkt"
          "../../core/plugin.rkt"
          "../../core/session.rkt"
-         "../../core/state.rkt")
+         "../../core/state.rkt"
+         "../../core/terminal.rkt")
 
 (define (new-ed [text ""])
   (make-burin-editor (make-buffer text #:name "test")))
@@ -547,4 +548,45 @@
    (run-command ed 'compile)
    (editor-key-string! ed "tab")
    (check-equal? (editor-mini-text ed) typed)))
+
+(test-case
+ "a terminal buffer shows what the program prints, and C-c C-c sends the line"
+ (define dir (make-temporary-file "burin-term-ed-~a" 'directory))
+ (define prog (build-path dir "echo.rkt"))
+ (call-with-output-file prog #:exists 'truncate
+   (lambda (out)
+     (display "#lang racket/base\n(define (say t) (displayln t) (flush-output))\n(say \"ready\")\n(let loop () (define l (read-line)) (unless (eof-object? l) (say (string-append \"got \" l)) (loop)))\n" out)))
+ (define ed (new-ed "code"))
+ (editor-option-set! ed 'terminal (terminal-spawn (list "racket" (path->string prog)) dir))
+ (editor-option-set! ed 'terminal-reported? #f)
+ (editor-show-buffer! ed "*Terminal*" "")
+ (check-true (editor-terminal-live? ed))
+ ;; The frame path polls; the test polls the same way.
+ (define (settle! needle)
+   (let loop ([i 0])
+     (editor-poll-terminal! ed)
+     (define b (for/first ([b (in-list (editor-buffers ed))]
+                           #:when (string=? (buffer-name b) "*Terminal*"))
+                  b))
+     (cond
+       [(string-contains? (buffer-text b) needle) (void)]
+       [(>= i 200) (error 'settle! "no ~a in ~s" needle (buffer-text b))]
+       [else (sleep 0.03) (loop (add1 i))])))
+ (settle! "ready")
+ (check-true (string-contains? (text ed) "ready"))
+ ;; Type a line and submit it the documented way.
+ (buffer-goto-buffer-end! (editor-current-buffer ed))
+ (buffer-insert! (editor-current-buffer ed)
+                 (car (buffer-point (editor-current-buffer ed)))
+                 (cdr (buffer-point (editor-current-buffer ed)))
+                 "ping\n")
+ (buffer-point-set! (editor-current-buffer ed)
+                    (for/first ([i (in-range (buffer-line-count (editor-current-buffer ed)))]
+                                #:when (string=? "ping" (buffer-line (editor-current-buffer ed) i)))
+                      i)
+                    0)
+ (keys! ed "C-c" "C-c")
+ (check-true (string-contains? (editor-last-message ed) "Sent: ping"))
+ (settle! "got ping")
+ (terminal-close! (editor-option-ref ed 'terminal #f)))
 

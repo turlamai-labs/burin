@@ -182,6 +182,22 @@ gets an error, not text. The value of the slot point is that a plugin's UI is
 data — text — so the page, the renderer and the tests need no plugin-specific
 path.
 
+## A terminal, without an event loop
+
+The editor has no loop: it renders when a request arrives. A terminal therefore
+cannot block for output. `core/terminal.rkt` starts the program with pipes
+(`subprocess` with three `#f` streams), and `terminal-poll!` is a read that
+returns whatever is ready — an empty string means nothing yet. Only whole lines
+are decoded, so a multi-byte character split across two reads is never mangled,
+and the program's stderr is shown in the same stream as its stdout, because a
+terminal shows one thing.
+
+Output is collected in `frame-payload`, the one moment the editor is looking
+anyway, and appended to `*Terminal*`; if point was at the end it stays there.
+`C-c C-c` sends the line under point. The frame carries `live`, so the page only
+starts its 200 ms poll while a terminal is running and stops when the program
+exits — an idle editor still makes no requests at all.
+
 ## Completion
 
 `core/completion.rkt` holds the part of TAB that has no state: prefix matching,
