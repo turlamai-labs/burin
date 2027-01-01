@@ -96,6 +96,9 @@
 (define (frame-payload #:full? [full? #f])
   ;; full? re-sends every run, which is what a first paint or a resize needs.
   (define ed (the-editor))
+  ;; A terminal prints while nobody types, so its output is collected here: the
+  ;; frame is the one moment the editor is looking anyway.
+  (editor-poll-terminal! ed)
   (editor-ensure-visible! ed)
   (define prev (if full? #f (unbox prev-screen)))
   (define frame (render-frame ed prev))
@@ -105,7 +108,7 @@
                      (not prev)
                      (not (= (editor-width ed) (screen-width prev)))
                      (not (= (editor-height ed) (screen-height prev)))))
-  (hash-set frame 'full stale?))
+  (hash-set (hash-set frame 'full stale?) 'live (editor-terminal-live? ed)))
 
 ;; ---- routes ----
 

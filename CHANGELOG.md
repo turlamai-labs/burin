@@ -8,6 +8,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/) and
 
 ### Added
 
+- `M-x terminal` starts your shell in `*Terminal*` — a real program on pipes, not
+  a reimplementation. `C-c C-c` sends the line under point; output appears as it
+  arrives. Reading is a poll taken when the frame is built (`core/terminal.rkt`),
+  so a program that is slow to print cannot stall the editor, and the page only
+  polls while a terminal is live (`live` in the frame).
 - `M-x compile` runs the project's build (make, npm test or `raco make`, offered
   as the default) into `*Compile*`, and `M-x shell-command` runs anything else
   into `*Shell*`. Both show the command, its output and its exit code.

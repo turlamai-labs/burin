@@ -18,11 +18,14 @@
          editor-buffer-name
          editor-mode-label
          editor-goto-position!
+         editor-show-buffer!
          editor-replace-all!
          editor-last-message
          editor-pending-keys
          editor-run-hook!
          editor-ensure-visible!
+         editor-poll-terminal!
+         editor-terminal-live?
 
          ;; commands usable by plugins and tests
          core-commands
@@ -52,6 +55,7 @@
          "search.rkt"
          "session.rkt"
          "state.rkt"
+         "terminal.rkt"
          "tree.rkt")
 
 (define (buf ed) (editor-current-buffer ed))
@@ -246,8 +250,10 @@
                       (cons 'o 'other-window)
                       (cons '0 'delete-window)
                       (cons '1 'delete-other-windows))))
-    (cons 'C-a 'beginning-of-line)
-    (cons 'C-e 'end-of-line)
+    ;; C-c C-c submits the line in a terminal buffer, and does nothing anywhere
+    ;; else, which is why it is here rather than in a mode's keymap.
+    (cons 'C-c (make-keymap 'C-c (list (cons 'C-c 'terminal-send))))
+    (cons 'C-a 'beginning-of-line)    (cons 'C-e 'end-of-line)
     (cons 'C-b 'backward-char)
     (cons 'C-f 'forward-char)
     (cons 'C-n 'next-line)
@@ -280,6 +286,7 @@
                (list (cons 'C-x (make-keymap 'C-x
                                              (list (cons 'C-s 'save-buffer)
                                                    (cons 'C-c 'quit-editor))))
+                     ;; In a terminal buffer this is how a line is submitted.
                      (cons 'M-x 'execute-command))))
 
 ;; ---------------- commands ----------------
@@ -467,6 +474,64 @@
    (lambda (ed text)
      (unless (string=? text "") (editor-run-command! ed "*Shell*" text dir)))
    'shell ""))
+
+;; ---------------- a terminal ----------------
+;;
+;; The program is a real one on the other end of pipes, and the buffer is its
+;; screen. Nothing is read while waiting: output is taken when the frame is
+;; built, so a program that prints slowly cannot stall the editor.
+
+(define (terminal-buffer ed)
+  (findf (lambda (b) (string=? (buffer-name b) "*Terminal*")) (editor-buffers ed)))
+
+(define (editor-terminal-live? ed)
+  (define t (editor-option-ref ed 'terminal #f))
+  (and t (terminal-alive? t) #t))
+
+(define (editor-poll-terminal! ed)
+  ;; Called before every frame: take whatever the program wrote and append it.
+  (define t (editor-option-ref ed 'terminal #f))
+  (when t
+    (define text (terminal-poll! t))
+    (define b (terminal-buffer ed))
+    (when (and b (not (string=? text "")))
+      (define before (buffer-point b))
+      (define at-end? (equal? before
+                              (let ([last (sub1 (buffer-line-count b))])
+                                (cons last (buffer-line-length b last)))))
+      (buffer-goto-buffer-end! b)
+      (buffer-insert! b (car (buffer-point b)) (cdr (buffer-point b)) text)
+      (if at-end?
+          (buffer-goto-buffer-end! b)
+          (buffer-point-set! b (car before) (min (cdr before) (buffer-line-length b (car before))))))
+    (define code (terminal-exit t))
+    (when (and code (not (editor-option-ref ed 'terminal-reported? #f)))
+      (editor-option-set! ed 'terminal-reported? #t)
+      (editor-echo ed (format "Terminal exited ~a" code)))))
+
+(define-command terminal (ed arg) "Start a shell in a buffer."
+  (cond
+    [(editor-terminal-live? ed)
+     (editor-switch-buffer! ed "*Terminal*")
+     (editor-echo ed "Terminal")]
+    [else
+     (with-handlers ([exn:fail? (lambda (e) (editor-echo ed (exn-message e)))])
+       (define shell (terminal-default-shell))
+       (define t (terminal-spawn shell (buffer-or-cwd ed)))
+       (editor-option-set! ed 'terminal t)
+       (editor-option-set! ed 'terminal-reported? #f)
+       (editor-show-buffer! ed "*Terminal*" "")
+       (editor-echo ed (format "Terminal: ~a" (string-join shell " "))))]))
+
+(define-command terminal-send (ed arg) "Send the current line to the terminal."
+  (define t (editor-option-ref ed 'terminal #f))
+  (cond
+    [(not (and t (terminal-alive? t))) (editor-echo ed "No terminal is running")]
+    [else
+     (define b (buf ed))
+     (define text (string-trim (buffer-line b (buffer-point-line b))))
+     (terminal-send! t text)
+     (editor-echo ed (if (string=? text "") "Sent an empty line" (format "Sent: ~a" text)))]))
 
 (define-command kill-region (ed arg) "Kill the active region."
   (define b (buf ed))
@@ -1045,6 +1110,7 @@
     project-tree recent-files
     panels show-panel refresh-panel
     compile shell-command
+    terminal terminal-send
     split-window-below split-window-right other-window
     delete-window delete-other-windows
     search replace execute-command describe-command toggle-line-numbers save-and-quit
