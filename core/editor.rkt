@@ -48,6 +48,7 @@
          "modes.rkt"
          "plugin.rkt"
          "plugin-loader.rkt"
+         "run.rkt"
          "search.rkt"
          "session.rkt"
          "state.rkt"
@@ -403,6 +404,69 @@
           [else
            (editor-show-buffer! ed "*Diff*" (string-trim diff #:right? #t))
            (editor-echo ed (format "Diff of ~a" (path->string (file-name-from-path path))))])])]))
+
+;; ---------------- running commands ----------------
+;;
+;; Build and run are the same job: start a program, show what it printed, and
+;; keep the places it named so M-g n can walk them. Diagnostics go into the
+;; search list, so there is one error list in the editor, whichever tool filled
+;; it.
+
+(define (editor-run-command! ed label command [dir (current-directory)])
+  (define result (run-capture command dir))
+  (cond
+    [(hash-ref result 'error #f) (editor-echo ed (hash-ref result 'error))]
+    [else
+     ;; What was run is worth running again: newest first, no duplicates.
+     (define words (if (string? command) command (string-join command " ")))
+     (editor-option-set! ed 'run-history
+                         (cons words (remove (lambda (h) (string=? h words))
+                                             (editor-option-ref ed 'run-history '()))))
+     (define out (hash-ref result 'stdout ""))
+     (define err (hash-ref result 'stderr ""))
+     (define text (string-append out err))
+     (define diagnostics (parse-diagnostics text dir))
+     (define status (hash-ref result 'exit))
+     (editor-show-buffer! ed label
+                          (string-join
+                           (append (list (format "$ ~a" (if (string? command) command
+                                                            (string-join command " ")))
+                                         "")
+                                   (string-split (string-trim text #:right? #t) "\n")
+                                   (list "" (if (zero? status) "Exited 0" (format "Exited ~a" status))))
+                           "\n"))
+     ;; One list, in the order the tool printed it.
+     (when (pair? diagnostics)
+       (editor-option-set! ed 'search-matches
+                           (for/list ([d (in-list diagnostics)]) (list (car d) (cadr d) (cadddr d))))
+       (editor-option-set! ed 'search-root dir)
+       (editor-option-set! ed 'search-index -1))
+     (editor-echo ed
+                  (cond
+                    [(and (zero? status) (null? diagnostics)) "Ok"]
+                    [(null? diagnostics) (format "Failed with ~a; no file:line errors" status)]
+                    [else (format "~a diagnostic~a" (length diagnostics)
+                                  (if (= 1 (length diagnostics)) "" "s"))]))]))
+
+(define-command compile (ed arg) "Run the project's build command."
+  (define dir (buffer-or-cwd ed))
+  (define suggested (default-build-command dir))
+  (editor-minibuffer-start!
+   ed (if suggested (format "Compile (~a): " suggested) "Compile: ")
+   (lambda (ed text)
+     (define command (if (string=? text "") (or suggested "") text))
+     (cond
+       [(string=? command "") (editor-echo ed "No command")]
+       [else (editor-run-command! ed "*Compile*" command dir)]))
+   'compile (or suggested "")))
+
+(define-command shell-command (ed arg) "Run a command and show its output."
+  (define dir (buffer-or-cwd ed))
+  (editor-minibuffer-start!
+   ed "Shell command: "
+   (lambda (ed text)
+     (unless (string=? text "") (editor-run-command! ed "*Shell*" text dir)))
+   'shell ""))
 
 (define-command kill-region (ed arg) "Kill the active region."
   (define b (buf ed))
@@ -852,6 +916,7 @@
     [(file) (path-candidates text)]
     [(ex) ex-command-names]
     [(panel) (map (lambda (s) (symbol->string (car s))) (plugin-slots))]
+    [(compile shell) (editor-option-ref ed 'run-history '())]
     [else '()]))
 
 (define (completion-report ed text candidates n)
@@ -979,6 +1044,7 @@
     open-at-point revert-buffer list-buffers
     project-tree recent-files
     panels show-panel refresh-panel
+    compile shell-command
     split-window-below split-window-right other-window
     delete-window delete-other-windows
     search replace execute-command describe-command toggle-line-numbers save-and-quit

@@ -521,3 +521,30 @@
  (check-equal? (buffer-text (window-buffer panel-win)) "lines\nchars")
  (reset-plugins!))
 
+(test-case
+ "M-x compile runs the build, keeps its output, and M-g n walks what it named"
+ (define dir (make-temporary-file "burin-compile-~a" 'directory))
+ (define target (build-path dir "broken.rkt"))
+ (call-with-output-file target #:exists 'truncate (lambda (out) (display "x\n" out)))
+ (call-with-output-file (build-path dir "printer.rkt") #:exists 'truncate
+   (lambda (out) (display "#lang racket/base\n(displayln \"broken.rkt:1: something is wrong\")\n" out)))
+ (define ed (new-ed "code"))
+ (parameterize ([current-directory dir])
+   (run-command ed 'compile)
+   ;; The minibuffer offers a default and takes what is typed.
+   (define typed "racket printer.rkt")
+   (for ([c (in-list (string->list typed))]) (editor-key-string! ed (string c)))
+   (editor-key-string! ed "return")
+   (check-equal? (buffer-name (editor-current-buffer ed)) "*Compile*")
+   (check-true (string-contains? (text ed) "something is wrong"))
+   (check-true (string-contains? (text ed) "Exited 0"))
+   ;; The diagnostic is in the one error list, and M-g n goes there.
+   (editor-switch-buffer! ed "code")
+   (run-command ed 'next-error)
+   (check-equal? (buffer-name (editor-current-buffer ed)) "broken.rkt")
+   (check-equal? (line ed) 0)
+   ;; What was run can be run again: it is offered as completion.
+   (run-command ed 'compile)
+   (editor-key-string! ed "tab")
+   (check-equal? (editor-mini-text ed) typed)))
+

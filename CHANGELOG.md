@@ -8,6 +8,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/) and
 
 ### Added
 
+- `M-x compile` runs the project's build (make, npm test or `raco make`, offered
+  as the default) into `*Compile*`, and `M-x shell-command` runs anything else
+  into `*Shell*`. Both show the command, its output and its exit code.
+- Diagnostics are places you can go: `file:line:column: message` lines in a
+  command's output join the same list `M-g n` / `M-g p` walk, so a failed build
+  is one key away from the code. `core/run.rkt` splits a command line the way a
+  person reads it, runs the program directly, and only accepts a diagnostic when
+  the file it names is actually there.
 - Plugin panels: the `ui-slot` extension point is live. A plugin registers a
   renderer through `(hash-ref ctx 'slot)`, `M-x show-panel <name>` paints it into
   `*Panel: <name>*` beside the code, `M-x refresh-panel` redraws it, and
