@@ -8,6 +8,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/) and
 
 ### Added
 
+- The project tree edits the project: `M-x tree-new-file`, `tree-new-directory`,
+  `tree-rename` and `tree-delete` act on the row under point, with the row's own
+  directory filled in as the prompt's starting point. A name that is taken is
+  refused instead of overwritten, the root cannot be deleted, a directory delete
+  asks for `yes` in words that include what goes with it, and a rename updates the
+  path and name of any buffer visiting the file. Empty directories now appear in
+  the tree, so a directory you just made does not look missing.
 - Window resizing: `C-x ^` makes the current pane a row taller, `C-x }` and
   `C-x {` wider and narrower, and `M-x shrink-window` shorter; a prefix count is
   how many cells. Splits now carry a weight per child instead of dividing evenly,

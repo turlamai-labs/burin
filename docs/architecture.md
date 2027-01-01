@@ -132,6 +132,21 @@ to rows: skipped directories (`.git`, `node_modules`, compiled output) are named
 once, separators are normalized so Windows and POSIX produce the same text, and
 the result is capped so a huge repository cannot flood a buffer.
 
+The tree is also where files are made, renamed and deleted (`M-x tree-new-file`,
+`tree-new-directory`, `tree-rename`, `tree-delete`), because that is the view a
+person already has of the project. `core/tree.rkt` keeps the operations beside
+the listing and returns either the new path or a reason: a name that is already
+taken is refused rather than overwritten, the project root can never be deleted
+however it is spelled, and deleting a directory says that it takes its contents
+with it before the minibuffer accepts the word `yes`. Path equality there is
+compared as flattened text, since Windows will call `core/one.rkt` and
+`core\one.rkt` different paths and that difference is exactly the kind that
+deletes the wrong thing. `tree-rename` rewrites the path and name of every buffer
+visiting the old name, so saving afterwards writes to the file that exists.
+
+A tree lists empty directories too. Otherwise a directory would vanish the moment
+it was made, and `tree-new-directory` would look like it had failed.
+
 ## Windows and layout
 
 Windows are a tree in the editor state, not a part of the page: a leaf is

@@ -807,6 +807,164 @@
        [else (editor-open-file! ed path) (editor-echo ed (car (list-ref rows line)))])]
     [else (open-result-line! ed root (line-at-point ed))]))
 
+(define (tree-root ed) (editor-option-ref ed 'search-root (project-root)))
+
+(define (tree-row-path ed)
+  ;; The row under point, as (list relative-path directory?), or #f when point
+  ;; is not on a row of the tree. Everything that edits the tree starts here,
+  ;; so a command run in another buffer never guesses at a name.
+  (define rows (editor-option-ref ed 'tree-rows #f))
+  (define line (buffer-point-line (buf ed)))
+  (and rows
+       (string=? (buffer-name (buf ed)) "*Tree*")
+       (< line (length rows))
+       (list (car (list-ref rows line)) (caddr (list-ref rows line)))))
+
+(define (tree-redraw! ed)
+  ;; Redraw the tree in place. It stays text, so nothing has to learn a widget.
+  (define root (tree-root ed))
+  (define rows (tree-rows root))
+  (editor-option-set! ed 'tree-rows rows)
+  (define existing (findf (lambda (w) (string=? (buffer-name (window-buffer w)) "*Tree*"))
+                          (editor-windows ed)))
+  (when existing
+    (define prev (editor-cur-window ed))
+    (set-editor-cur-window! ed existing)
+    (editor-show-buffer! ed "*Tree*" (tree-text rows))
+    (set-editor-cur-window! ed prev))
+  rows)
+
+(define (tree-report! ed what)
+  (tree-redraw! ed)
+  (editor-echo ed what))
+
+(define (tree-prompt ed label initial handle)
+  ;; A tree edit asks for a name with the row's own path already in it, so
+  ;; renaming is edit-the-leaf rather than type-the-path.
+  (editor-minibuffer-start! ed label handle 'file initial))
+
+(define (within-path? dir p)
+  ;; Is p inside dir? Compared as text with one separator so "a/b" is not seen as
+  ;; inside "a", and case-insensitively because Windows is.
+  (define (flat x) (string-replace (path->string (path->complete-path x)) "\\" "/"))
+  (define d (flat dir))
+  (define s (flat p))
+  (define d* (if (regexp-match? #rx"/$" d) d (string-append d "/")))
+  (and (> (string-length s) (string-length d*))
+       (string-ci=? d* (substring s 0 (string-length d*)))))
+
+(define (editor-repath-buffers! ed old new)
+  ;; Buffers keep pointing at the file they came from, so they follow a rename
+  ;; instead of saving to a name that no longer exists.
+  (for ([b (in-list (editor-buffers ed))])
+    (define p (buffer-path b))
+    (when p
+      (define p* (path->complete-path p))
+      (define moved
+        (cond
+          [(same-path? p* old) new]
+          [(within-path? old p*) (build-path new (find-relative-path (path->complete-path old) p*))]
+          [else #f]))
+      (when moved
+        (buffer-path-set! b moved)
+        (set-buffer-name! b (path->string (file-name-from-path moved)))))))
+
+(define (tree-shown root path)
+  ;; Everything in a tree edit is reported relative to the root, because that is
+  ;; how the row was named.
+  (tree-relative root path))
+
+(define (tree-initial row)
+  ;; A new name starts from the row: inside a directory row, or editing the leaf
+  ;; of a file row.
+  (cond
+    [(not row) ""]
+    [(cadr row) (string-append (car row) "/")]
+    [else (car row)]))
+
+(define (tree-new-file-handler ed root text)
+  (define result (tree-new-file! root text))
+  (cond
+    [(error-result? result) (editor-echo ed (cdr result))]
+    [else
+     (tree-redraw! ed)
+     (editor-open-file! ed result)
+     (editor-echo ed (format "Created ~a" (tree-shown root result)))]))
+
+(define (tree-new-directory-handler ed root text)
+  (define result (tree-new-directory! root text))
+  (cond
+    [(error-result? result) (editor-echo ed (cdr result))]
+    [else (tree-report! ed (format "Created ~a/" (tree-shown root result)))]))
+
+(define (tree-leaf path)
+  (last (string-split path "/")))
+
+(define (tree-in-directory path)
+  ;; The directory part of a row, with a trailing slash, or "" at the root.
+  (define parts (string-split path "/"))
+  (if (> (length parts) 1) (string-append (string-join (drop-right parts 1) "/") "/") ""))
+
+(define (tree-target row text)
+  ;; A rename names the leaf; a name with a separator in it is taken as a path
+  ;; from the root, which is how a file is moved to another directory.
+  (define trimmed (string-trim text))
+  (if (regexp-match? #rx"[/\\\\]" trimmed)
+      trimmed
+      (string-append (tree-in-directory (car row)) trimmed)))
+
+(define (tree-rename-handler ed root row text)
+  (define target (tree-target row text))
+  (define result (tree-rename! root (car row) target))
+  (cond
+    [(error-result? result) (editor-echo ed (cdr result))]
+    [else
+     (editor-repath-buffers! ed (build-path (path->complete-path root) (car row)) result)
+     (tree-report! ed (format "Renamed ~a to ~a" (car row) (tree-shown root result)))]))
+
+(define (tree-delete-handler ed root row text)
+  (cond
+    [(not (string=? (string-downcase (string-trim text)) "yes"))
+     (editor-echo ed (format "Kept ~a" (car row)))]
+    [else
+     (define result (tree-delete! root (car row)))
+     (cond
+       [(error-result? result) (editor-echo ed (cdr result))]
+       [else (tree-report! ed (format "Deleted ~a" (car row)))])]))
+
+(define-command tree-new-file (ed arg) "Create a file, in the tree's directory."
+  (define root (tree-root ed))
+  (tree-prompt ed "New file: " (tree-initial (tree-row-path ed))
+               (lambda (ed text) (tree-new-file-handler ed root text))))
+
+(define-command tree-new-directory (ed arg) "Create a directory in the project tree."
+  (define root (tree-root ed))
+  (define row (tree-row-path ed))
+  (define initial (if (and row (cadr row))
+                      (string-append (car row) "/")
+                      (if row (path->string (path-only (string->path (car row)))) "")))
+  (tree-prompt ed "New directory: " initial
+               (lambda (ed text) (tree-new-directory-handler ed root text))))
+
+(define-command tree-rename (ed arg) "Rename the file or directory on the tree row."
+  (define root (tree-root ed))
+  (define row (tree-row-path ed))
+  (cond
+    [(not row) (editor-echo ed "Point is not on a tree row")]
+    [else
+     (tree-prompt ed (format "Rename ~a to: " (car row)) (tree-leaf (car row))
+                  (lambda (ed text) (tree-rename-handler ed root row text)))]))
+
+(define-command tree-delete (ed arg) "Delete the tree row, after being told yes."
+  (define root (tree-root ed))
+  (define row (tree-row-path ed))
+  (cond
+    [(not row) (editor-echo ed "Point is not on a tree row")]
+    [else
+     (define what (if (cadr row) (format "~a and everything in it" (car row)) (car row)))
+     (tree-prompt ed (format "Delete ~a? Type yes: " what) ""
+                  (lambda (ed text) (tree-delete-handler ed root row text)))]))
+
 (define-command project-tree (ed arg) "Show the project's files in a pane."
   ;; The tree is a buffer of indented paths, so `open-at-point` on a line is how
   ;; you get from the tree to the file. Running this again redraws it in place.
@@ -1380,6 +1538,7 @@
     yank-pop git-status git-diff-buffer
     open-at-point revert-buffer list-buffers
     project-tree recent-files
+ tree-new-file tree-new-directory tree-rename tree-delete
     panels show-panel refresh-panel
     compile shell-command
     terminal terminal-send racket-repl

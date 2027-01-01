@@ -18,7 +18,8 @@
          "../../core/plugin.rkt"
          "../../core/session.rkt"
          "../../core/state.rkt"
-         "../../core/terminal.rkt")
+         "../../core/terminal.rkt"
+         "../../core/tree.rkt")
 
 (define (new-ed [text ""])
   (make-burin-editor (make-buffer text #:name "test")))
@@ -341,6 +342,84 @@
    (buffer-point-set! tree 1 0)
    (run-command ed 'open-at-point)
    (check-equal? (buffer-name (editor-current-buffer ed)) "one.rkt")))
+
+(test-case
+ "the tree can make, rename and delete files, and says so before it deletes"
+ (define dir (make-temporary-file "burin-tree-edit-~a" 'directory))
+ (make-directory* (build-path dir "core"))
+ (define one (build-path dir "core" "one.rkt"))
+ (call-with-output-file one #:exists 'truncate (lambda (out) (display "hello\n" out)))
+ (define (type! ed text)
+   (for ([c (in-list (string->list text))]) (editor-key-string! ed (string c)))
+   (editor-key-string! ed "return"))
+ (define (retype! ed text)
+   ;; A prompt that starts with a name is edited, not overwritten: rub it out
+   ;; first, exactly as a person would.
+   (for ([_ (in-range (string-length (editor-mini-text ed)))]) (editor-key-string! ed "backspace"))
+   (type! ed text))
+ (define (tree-window ed)
+   (findf (lambda (w) (string=? (buffer-name (window-buffer w)) "*Tree*")) (editor-windows ed)))
+ (define (point-at! ed rel)
+   ;; Walk the tree to the row that names rel, since rows move when it changes.
+   (define rows (editor-option-ref ed 'tree-rows '()))
+   (define i (index-of (map car rows) rel))
+   (check-not-false i)
+   (buffer-point-set! (window-buffer (tree-window ed)) i 0))
+ (parameterize ([current-directory dir])
+   (define ed (new-ed "code"))
+   (editor-open-file! ed one)
+   (run-command ed 'project-tree)
+   ;; A new file is made where the row says, and opens.
+   (set-editor-cur-window! ed (tree-window ed))
+   (run-command ed 'tree-new-file)
+   ;; The prompt starts inside the row's directory, so the name alone is enough.
+   (check-equal? (editor-mini-text ed) "core/")
+   (type! ed "two.rkt")
+   (check-true (file-exists? (build-path dir "core" "two.rkt")))
+   (check-equal? (buffer-name (editor-current-buffer ed)) "two.rkt")
+   (check-equal? (editor-last-message ed) "Created core/two.rkt")
+   ;; Making it again is refused, in words.
+   (run-command ed 'project-tree)
+   (set-editor-cur-window! ed (tree-window ed))
+   (point-at! ed "core/two.rkt")
+   (run-command ed 'tree-rename)
+   (check-equal? (editor-mini-text ed) "two.rkt")
+   (retype! ed "core/one.rkt")
+   (check-equal? (editor-last-message ed) "core/one.rkt is already there")
+   ;; Renaming the row under point moves the file and the buffer with it.
+   (point-at! ed "core/one.rkt")
+   (run-command ed 'tree-rename)
+   (retype! ed "core/uno.rkt")
+   (check-equal? (editor-last-message ed) "Renamed core/one.rkt to core/uno.rkt")
+   (check-true (file-exists? (build-path dir "core" "uno.rkt")))
+   (define moved (findf (lambda (b) (string=? (buffer-name b) "uno.rkt")) (editor-buffers ed)))
+   (check-true (and moved #t))
+   (check-true (same-path? (buffer-path moved) (build-path dir "core" "uno.rkt")))
+   ;; Deleting asks first, and anything but yes keeps the file.
+   (point-at! ed "core/two.rkt")
+   (run-command ed 'tree-delete)
+   (type! ed "no")
+   (check-equal? (editor-last-message ed) "Kept core/two.rkt")
+   (check-true (file-exists? (build-path dir "core" "two.rkt")))
+   (run-command ed 'tree-delete)
+   (type! ed "yes")
+   (check-equal? (editor-last-message ed) "Deleted core/two.rkt")
+   (check-false (file-exists? (build-path dir "core" "two.rkt")))
+   ;; A command outside the tree does not guess at a row.
+   (set-editor-cur-window! ed (for/first ([w (in-list (editor-windows ed))]
+                                          #:when (not (string=? (buffer-name (window-buffer w)) "*Tree*")))
+                               w))
+   (run-command ed 'tree-delete)
+   (check-equal? (editor-last-message ed) "Point is not on a tree row")))
+
+(test-case
+ "a project tree redrawn after a change shows an empty directory too"
+ (define dir (make-temporary-file "burin-tree-empty-~a" 'directory))
+ (parameterize ([current-directory dir])
+   (check-equal? (tree-rows dir) '())
+   (tree-new-directory! dir "scratch")
+   (check-equal? (map car (tree-rows dir)) '("scratch"))
+   (check-equal? (tree-text (tree-rows dir)) "scratch/")))
 
 (test-case
  "a comment in a Racket file reaches the page as a coloured run"
@@ -716,4 +795,6 @@
  ;; A count of one is not mentioned, because there is nothing to mention.
  (run-command ed 'call-last-kbd-macro)
  (check-equal? (editor-last-message ed) "Ran 1 key"))
+
+
 
