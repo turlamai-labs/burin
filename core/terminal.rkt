@@ -107,7 +107,14 @@
   (void))
 
 (define (terminal-close! t)
+  ;; End of input first: a program that reads its input exits on its own, which
+  ;; is what a shell does when you close a terminal. Only a program that ignores
+  ;; the end of input is killed, and only after a moment.
   (with-handlers ([exn:fail? void]) (close-output-port (terminal-stdin t)))
+  (let loop ([i 0])
+    (when (and (eq? 'running (subprocess-status (terminal-proc t))) (< i 50))
+      (sleep 0.01)
+      (loop (add1 i))))
   (with-handlers ([exn:fail? void])
     (when (eq? 'running (subprocess-status (terminal-proc t)))
       (subprocess-kill (terminal-proc t) #f)))
