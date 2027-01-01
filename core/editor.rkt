@@ -251,6 +251,10 @@
                       (cons 'lparen 'start-kbd-macro)
                       (cons 'rparen 'end-kbd-macro)
                       (cons 'e 'call-last-kbd-macro)
+                      ;; Resizing is the one thing a split cannot do by itself.
+                      (cons 'caret 'enlarge-window)
+                      (cons 'lbrace 'shrink-window-horizontally)
+                      (cons 'rbrace 'enlarge-window-horizontally)
                       (cons '2 'split-window-below)
                       (cons '3 'split-window-right)
                       (cons 'o 'other-window)
@@ -961,6 +965,40 @@
   (editor-ensure-visible! ed)
   (editor-echo ed "One window"))
 
+;; A resize moves cells between the current pane and its neighbour in the split
+;; that holds them. A prefix count is how many cells; negative shrinks.
+(define (resize-arg ed arg)
+  (cond [(and (number? arg) (not (zero? arg))) arg]
+        [(and (number? arg) (zero? arg)) 1]
+        [else 1]))
+
+(define (editor-resize-report! ed delta direction)
+  (define n (resize-arg ed delta))
+  (if (editor-resize-window! ed n direction)
+      (begin (editor-ensure-visible! ed)
+             (editor-echo ed (format "~a by ~a cell~a"
+                                     (if (> n 0) "Enlarged" "Shrank")
+                                     (abs n) (if (= 1 (abs n)) "" "s"))))
+      (editor-echo ed (cond
+                        [(and (> n 0) (eq? direction 'v)) "No pane to take rows from"]
+                        [(> n 0) "No pane to take columns from"]
+                        [(eq? direction 'v) "No rows to give"]
+                        [else "No columns to give"]))))
+
+(define-command enlarge-window (ed arg) "Make this pane taller, taking rows from its neighbour."
+  (editor-resize-report! ed arg 'v))
+
+(define-command shrink-window (ed arg) "Make this pane shorter, giving rows to its neighbour."
+  (editor-resize-report! ed (- (resize-arg ed arg)) 'v))
+
+(define-command enlarge-window-horizontally (ed arg)
+  "Make this pane wider, taking columns from its neighbour."
+  (editor-resize-report! ed arg 'h))
+
+(define-command shrink-window-horizontally (ed arg)
+  "Make this pane narrower, giving columns to its neighbour."
+  (editor-resize-report! ed (- (resize-arg ed arg)) 'h))
+
 (define-command kill-buffer (ed arg) "Close the current buffer."
   (editor-kill-buffer! ed))
 
@@ -1348,6 +1386,7 @@
     language-server lsp-definition lsp-hover lsp-diagnostics lsp-stop
   occur start-kbd-macro end-kbd-macro call-last-kbd-macro
     split-window-below split-window-right other-window
+  enlarge-window shrink-window enlarge-window-horizontally shrink-window-horizontally
     delete-window delete-other-windows
     search replace execute-command describe-command toggle-line-numbers save-and-quit
     search-backward goto-line beginning-of-buffer end-of-buffer
@@ -1490,6 +1529,7 @@
      (set-editor-top! ed (max 0 (- (add1 line) text-h)))]
     [else (void)])
   ed)
+
 
 
 
