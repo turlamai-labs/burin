@@ -49,7 +49,8 @@
          "plugin.rkt"
          "plugin-loader.rkt"
          "search.rkt"
-         "state.rkt")
+         "state.rkt"
+         "tree.rkt")
 
 (define (buf ed) (editor-current-buffer ed))
 
@@ -437,12 +438,16 @@
   (buffer-line b (buffer-point-line b)))
 
 (define (open-result-line! ed root line)
-  ;; "path:line: text" (search) or " M path" (git status). Anything else is
-  ;; left alone with a message rather than a guess.
+  ;; "path:line: text" (search), " M path" (git status) or an indented tree
+  ;; entry. Anything else is left alone with a message rather than a guess.
   (define search (regexp-match #rx"^(.+):([0-9]+):" line))
-  ;; Counted repetition is not portable across regexp engines, so the two
-  ;; status columns are spelled out.
   (define status (regexp-match #rx"^([ MADRCU?!])([ MADRCU?!])[ \t]+(.+)$" line))
+  (define (open! path echoed)
+    (cond
+      [(directory-exists? path) (editor-echo ed (format "~a is a directory" echoed))]
+      [else
+       (editor-open-file! ed path)
+       (editor-echo ed echoed)]))
   (cond
     [search
      (define path (build-path root (cadr search)))
@@ -450,15 +455,51 @@
      (editor-goto-position! ed (sub1 (string->number (caddr search))) 0)
      (editor-ensure-visible! ed)
      (editor-echo ed (format "~a:~a" (cadr search) (caddr search)))]
-    [status
-     (define path (build-path root (cadddr status)))
-     (editor-open-file! ed path)
-     (editor-echo ed (cadddr status))]
-    [else (editor-echo ed "No file named on this line")]))
+    [status (open! (build-path root (cadddr status)) (cadddr status))]
+    ;; A tree line is indentation plus a path; it has to name a file that is
+    ;; there, or the line is just text.
+    [else
+     (define trimmed (string-trim line #px"^\\s+|\\s+$"))
+     (define path (and (not (string=? trimmed "")) (build-path root trimmed)))
+     (cond
+       [(and path (file-exists? path)) (open! path trimmed)]
+       [else (editor-echo ed "No file named on this line")])]))
 
 (define-command open-at-point (ed arg) "Open the file named on the current line."
   (define root (editor-option-ref ed 'search-root (project-root)))
-  (open-result-line! ed root (line-at-point ed)))
+  ;; In the tree the line is only a basename, so the row it came from is what
+  ;; names the file.
+  (define rows (and (string=? (buffer-name (buf ed)) "*Tree*")
+                    (editor-option-ref ed 'tree-rows #f)))
+  (define line (buffer-point-line (buf ed)))
+  (cond
+    [(and rows (< line (length rows)))
+     (define path (build-path root (car (list-ref rows line))))
+     (cond
+       [(directory-exists? path) (editor-echo ed "That is a directory")]
+       [else (editor-open-file! ed path) (editor-echo ed (car (list-ref rows line)))])]
+    [else (open-result-line! ed root (line-at-point ed))]))
+
+(define-command project-tree (ed arg) "Show the project's files in a pane."
+  ;; The tree is a buffer of indented paths, so `open-at-point` on a line is how
+  ;; you get from the tree to the file. Running this again redraws it in place.
+  (define root (project-root))
+  (define rows (tree-rows root))
+  (editor-option-set! ed 'search-root root)
+  (editor-option-set! ed 'tree-rows rows)
+  (define existing (findf (lambda (w) (string=? (buffer-name (window-buffer w)) "*Tree*"))
+                          (editor-windows ed)))
+  (cond
+    [existing
+     (define prev (editor-cur-window ed))
+     (set-editor-cur-window! ed existing)
+     (editor-show-buffer! ed "*Tree*" (tree-text rows))
+     (set-editor-cur-window! ed prev)]
+    [else
+     (when (= (length (editor-windows ed)) 1) (editor-split-window! ed 'h))
+     (editor-show-buffer! ed "*Tree*" (tree-text rows))
+     (editor-other-window! ed)])           ; the tree opens beside the code, not on it
+  (editor-echo ed (format "~a entries under ~a" (length rows) (path->string root))))
 
 (define-command revert-buffer (ed arg) "Reload the current file from disk."
   (define b (buf ed))
@@ -850,6 +891,7 @@
     undo redo save-buffer write-file find-file switch-buffer kill-buffer quit-editor
     yank-pop git-status git-diff-buffer
     open-at-point revert-buffer list-buffers
+    project-tree
     split-window-below split-window-right other-window
     delete-window delete-other-windows
     search replace execute-command describe-command toggle-line-numbers save-and-quit
