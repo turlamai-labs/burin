@@ -147,6 +147,24 @@ windows on one buffer share it; the split is useful because the second pane can
 be pointed at another file. The frame reports a `panes` array for tests, but the
 page needs nothing new: it already paints runs at absolute coordinates.
 
+## Panels from plugins
+
+A plugin does not draw; it registers a renderer with `(hash-ref ctx 'slot)` and
+the editor decides where text goes. `M-x show-panel <name>` renders into
+`*Panel: <name>*` in the other window — the same placement the project tree
+uses, so there is one rule for "show me something beside this file" — and
+`M-x refresh-panel` redraws from inside the panel. A renderer returns a string
+or a list of lines. It runs inside a handler: a plugin that throws loses its own
+panel and nothing else. Slots are registry entries, not a side table, so
+`reset-plugins!` forgets them with commands, modes and hooks, and `M-x panels`
+can name each slot's owner.
+
+Reading is a permission, so the context hands out `read-buffer` and
+`buffer-names` only to plugins that declared `buffer-read`; a plugin without it
+gets an error, not text. The value of the slot point is that a plugin's UI is
+data — text — so the page, the renderer and the tests need no plugin-specific
+path.
+
 ## Completion
 
 `core/completion.rkt` holds the part of TAB that has no state: prefix matching,

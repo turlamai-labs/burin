@@ -115,4 +115,28 @@
  (check-false (plugin-ensure-active! "good"))
  (check-equal? (plugin-state p) 'disabled))
 
+(test-case
+ "a slot registered by a plugin is listed with its owner and found by name"
+ (fresh!)
+ (check-equal? (plugin-slots) '())
+ (register-plugin! (manifest-from-info (manifest-hash)))
+ (plugin-activate! "good")
+ (check-equal? (plugin-slots) '((greeting "good")))
+ (check-equal? ((plugin-slot-renderer 'greeting) #f) "hello from the fixture")
+ (check-false (plugin-slot-renderer 'nope)))
+
+(test-case
+ "a slot needs a symbol name and a procedure"
+ (fresh!)
+ (check-exn exn:fail? (lambda () (plugin-register-slot! "me" "stats" void)))
+ (check-exn exn:fail? (lambda () (plugin-register-slot! "me" 'stats "text"))))
+
+(test-case
+ "resetting the plugins forgets their slots too"
+ (fresh!)
+ (plugin-register-slot! "me" 'stats void)
+ (check-equal? (length (plugin-slots)) 1)
+ (fresh!)
+ (check-equal? (plugin-slots) '()))
+
 

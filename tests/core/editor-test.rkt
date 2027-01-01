@@ -13,6 +13,7 @@
          "../../core/frame.rkt"
          "../../core/git.rkt"
          "../../core/keys.rkt"
+         "../../core/plugin.rkt"
          "../../core/session.rkt"
          "../../core/state.rkt")
 
@@ -488,4 +489,35 @@
  (check-equal? (length (filter (lambda (b) (string=? (buffer-name b) "*Plugins*"))
                                 (editor-buffers ed)))
                1))
+
+(test-case
+ "M-x show-panel paints a plugin panel beside the code, and refresh redraws it"
+ (reset-plugins!)
+ (define shown '())
+ (plugin-register-slot! "fixture" 'stats
+                        (lambda (ed)
+                          (set! shown (cons 1 shown))
+                          (list "lines" "chars")))
+ (define ed (new-ed "a\nb"))
+ (run-command ed 'panels)
+ (check-equal? (buffer-name (editor-current-buffer ed)) "*Panels*")
+ (check-true (string-contains? (text ed) "stats"))
+ (editor-switch-buffer! ed "test")
+ ;; The minibuffer asks for a slot name, and TAB completes it.
+ (run-command ed 'show-panel)
+ (editor-key-string! ed "s")
+ (editor-key-string! ed "tab")
+ (check-equal? (editor-mini-text ed) "stats")
+ (editor-key-string! ed "return")
+ (check-equal? (buffer-name (editor-current-buffer ed)) "test")
+ (define panel-win (findf (lambda (w) (string=? (buffer-name (window-buffer w)) "*Panel: stats*"))
+                         (editor-windows ed)))
+ (check-true (and panel-win #t))
+ (check-equal? (buffer-text (window-buffer panel-win)) "lines\nchars")
+ ;; Refreshing redraws through the plugin again instead of copying the text.
+ (set-editor-cur-window! ed panel-win)
+ (run-command ed 'refresh-panel)
+ (check-equal? (length shown) 2)
+ (check-equal? (buffer-text (window-buffer panel-win)) "lines\nchars")
+ (reset-plugins!))
 

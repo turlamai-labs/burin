@@ -8,6 +8,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/) and
 
 ### Added
 
+- Plugin panels: the `ui-slot` extension point is live. A plugin registers a
+  renderer through `(hash-ref ctx 'slot)`, `M-x show-panel <name>` paints it into
+  `*Panel: <name>*` beside the code, `M-x refresh-panel` redraws it, and
+  `M-x panels` lists the slots with their owners. `plugins/sample-stats` shows
+  one; slots live in the same registry as every other extension.
+- Plugins can read what they declared: the context now carries `read-buffer` and
+  `buffer-names`, both refused without the `buffer-read` permission.
 - The editor comes back to the files that were open: the session and the recent
   list live in one data file under `BURIN_STATE`, are written on a quit and read
   as data, so a broken file is an empty session rather than a crash.

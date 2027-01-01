@@ -38,12 +38,16 @@
          load-module-value
          plugins
          plugin-load-errors
+         plugin-register-slot!
+         plugin-slots
+         plugin-slot-renderer
          reset-plugins!)
 
 (require racket/hash
          racket/list
          racket/match
          racket/string
+         "buffer.rkt"
          "commands.rkt"
          "modes.rkt"
          "state.rkt")
@@ -160,6 +164,32 @@
 
 (define plugins-table (make-hash))  ; name -> plugin
 (define load-errors '())
+
+;; ---- ui slots ----
+;;
+;; A slot is a panel a plugin can paint: the plugin supplies a function from the
+;; editor to text, and the editor decides where the text goes. Slots live in the
+;; registry like every other extension, so the owner is known and resetting the
+;; plugins forgets them together with everything else.
+
+(define (plugin-register-slot! owner name renderer)
+  (unless (symbol? name)
+    (raise-arguments-error 'slot! "a slot name is a symbol" 'name name))
+  (unless (procedure? renderer)
+    (raise-arguments-error 'slot! "a slot renderer is a procedure of the editor" 'name name))
+  (register-extension! 'ui-slot name owner renderer))
+
+(define (slot-table) (hash-ref registry 'ui-slot make-hash))
+
+(define (plugin-slots)
+  ;; Sorted by name, each entry (list name owner): what `M-x panels` shows and
+  ;; what TAB completes against.
+  (sort (for/list ([(id entry) (in-hash (slot-table))]) (list id (car entry)))
+        string<? #:key (lambda (e) (symbol->string (car e)))))
+
+(define (plugin-slot-renderer name)
+  (define entry (hash-ref (slot-table) name #f))
+  (and entry (cdr entry)))
 
 (define (plugins) (sort (hash-values plugins-table) string<? #:key (lambda (p) (manifest-name (plugin-manifest p)))))
 
@@ -283,6 +313,16 @@
                      (command name proc documentation (manifest-name m)))
           'mode (lambda (name label extensions)
                   (major-mode name label #f extensions #f))
+          'slot (lambda (name renderer)
+                  (plugin-register-slot! (manifest-name m) name renderer))
+          ;; Reading is a permission, not a convenience: a plugin that did not
+          ;; declare buffer-read gets an error, not text.
+          'read-buffer (lambda (ed)
+                         (check-permission! m 'buffer-read)
+                         (buffer-text (editor-current-buffer ed)))
+          'buffer-names (lambda (ed)
+                          (check-permission! m 'buffer-read)
+                          (map buffer-name (editor-buffers ed)))
           'echo (lambda (ed text) (editor-echo ed text))
           'permitted? (lambda (perm) (plugin-permitted? m perm))
           'require-permission! (lambda (perm) (check-permission! m perm))))
