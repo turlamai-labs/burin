@@ -8,6 +8,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/) and
 
 ### Added
 
+- `M-x racket-repl` starts a Racket REPL in the same terminal buffer, so the
+  editor's own language is one command away.
 - `M-x terminal` starts your shell in `*Terminal*` — a real program on pipes, not
   a reimplementation. `C-c C-c` sends the line under point; output appears as it
   arrives. Reading is a poll taken when the frame is built (`core/terminal.rkt`),

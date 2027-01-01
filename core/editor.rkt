@@ -509,19 +509,26 @@
       (editor-option-set! ed 'terminal-reported? #t)
       (editor-echo ed (format "Terminal exited ~a" code)))))
 
-(define-command terminal (ed arg) "Start a shell in a buffer."
+(define (editor-start-terminal! ed shell)
+  ;; One terminal at a time: a second start would have nowhere to draw.
   (cond
     [(editor-terminal-live? ed)
      (editor-switch-buffer! ed "*Terminal*")
      (editor-echo ed "Terminal")]
     [else
      (with-handlers ([exn:fail? (lambda (e) (editor-echo ed (exn-message e)))])
-       (define shell (terminal-default-shell))
        (define t (terminal-spawn shell (buffer-or-cwd ed)))
        (editor-option-set! ed 'terminal t)
        (editor-option-set! ed 'terminal-reported? #f)
        (editor-show-buffer! ed "*Terminal*" "")
        (editor-echo ed (format "Terminal: ~a" (string-join shell " "))))]))
+
+(define-command terminal (ed arg) "Start a shell in a buffer."
+  (editor-start-terminal! ed (terminal-default-shell)))
+
+(define-command racket-repl (ed arg) "Start a Racket REPL in the terminal buffer."
+  (define racket-exe (or (find-executable-path "racket") (find-executable-path "racket.exe") "racket"))
+  (editor-start-terminal! ed (list racket-exe "-i")))
 
 (define-command terminal-send (ed arg) "Send the current line to the terminal."
   (define t (editor-option-ref ed 'terminal #f))
@@ -1110,7 +1117,7 @@
     project-tree recent-files
     panels show-panel refresh-panel
     compile shell-command
-    terminal terminal-send
+    terminal terminal-send racket-repl
     split-window-below split-window-right other-window
     delete-window delete-other-windows
     search replace execute-command describe-command toggle-line-numbers save-and-quit
