@@ -25,9 +25,14 @@
     (keymap-bind! km (car b) (cdr b)))
   km)
 
+;; A key spec has to be a symbol, but `'2` in source reads as the number 2, so
+;; bindings written by hand end up keyed by a number while the page reports the
+;; symbol |2|. Normalizing here means both spellings work.
+(define (spec->key s) (if (number? s) (string->symbol (number->string s)) s))
+
 (define (keymap-bind! km seq target)
   ;; seq is a list of key specs, or a single spec.
-  (define specs (if (list? seq) seq (list seq)))
+  (define specs (map spec->key (if (list? seq) seq (list seq))))
   (define (walk km specs)
     (cond
       [(null? (cdr specs))
@@ -41,7 +46,7 @@
   km)
 
 (define (keymap-unbind! km seq)
-  (define specs (if (list? seq) seq (list seq)))
+  (define specs (map spec->key (if (list? seq) seq (list seq))))
   (define (walk km specs)
     (cond
       [(null? (cdr specs)) (hash-remove! (keymap-table km) (car specs))]
@@ -56,7 +61,7 @@
   (cond
     [(null? seq) 'prefix]
     [else
-     (define v (hash-ref (keymap-table km) (car seq) #f))
+     (define v (hash-ref (keymap-table km) (spec->key (car seq)) #f))
      (cond
        [(keymap? v) (if (null? (cdr seq)) 'prefix (keymap-lookup v (cdr seq)))]
        [(symbol? v) (if (null? (cdr seq)) v #f)]

@@ -10,6 +10,7 @@
          "../../core/buffer.rkt"
          "../../core/commands.rkt"
          "../../core/editor.rkt"
+         "../../core/frame.rkt"
          "../../core/git.rkt"
          "../../core/keys.rkt"
          "../../core/state.rkt")
@@ -228,6 +229,59 @@
  (check-equal? (length (filter (lambda (b) (string=? (buffer-name b) "*Buffers*"))
                                 (editor-buffers ed)))
                1))
+
+(test-case
+ "C-x 2 splits into two stacked panes"
+ (define ed (make-burin-editor (make-buffer "one\ntwo\nthree" #:name "test") #:height 12))
+ (keys! ed "C-x" "2")
+ (check-equal? (length (editor-panes ed)) 2)
+ (define panes (editor-panes ed))
+ (check-equal? (map (lambda (r) (list-ref r 1)) panes) '(0 0))
+ (check-equal? (list-ref (car panes) 2) 0)
+ ;; The second pane starts below the first, and neither exceeds the grid.
+ (check-equal? (list-ref (cadr panes) 2) (list-ref (car panes) 4))
+ (check-equal? (+ (list-ref (cadr panes) 2) (list-ref (cadr panes) 4)) 11)
+ ;; The new window is active, so C-x o comes back to the first one.
+ (check-true (eq? (editor-cur-window ed) (cadr (editor-windows ed))))
+ (keys! ed "C-x" "o")
+ (check-true (eq? (editor-cur-window ed) (car (editor-windows ed)))))
+
+(test-case
+ "C-x 3 splits side by side and the panes share the width"
+ (define ed (make-burin-editor (make-buffer "x" #:name "test") #:width 40 #:height 10))
+ (keys! ed "C-x" "3")
+ (define panes (editor-panes ed))
+ (check-equal? (length panes) 2)
+ (check-equal? (+ (list-ref (car panes) 3) 1 (list-ref (cadr panes) 3)) 40)
+ (check-equal? (map (lambda (r) (list-ref r 2)) panes) '(0 0)))
+
+(test-case
+ "each pane shows its own buffer, and only the active one draws a cursor"
+ (define ed (make-burin-editor (make-buffer "same text" #:name "left") #:width 40 #:height 10))
+ (keys! ed "C-x" "2")
+ (editor-open-file! ed (make-temporary-file "burin-pane-~a.txt"))
+ (check-equal? (length (editor-panes ed)) 2)
+ (define buffers (map (lambda (r) (window-buffer (car r))) (editor-panes ed)))
+ (check-false (eq? (car buffers) (cadr buffers)))
+ (define frame (render-frame ed))
+ (define cursors (filter (lambda (r) (string=? (hash-ref r 'attr) "cursor"))
+                         (hash-ref frame 'runs)))
+ (check-equal? (length cursors) 1))
+
+(test-case
+ "C-x 0 and C-x 1 close windows, but the last one stays"
+ (define ed (make-burin-editor (make-buffer "x" #:name "test") #:height 10))
+ (keys! ed "C-x" "0")
+ (check-equal? (length (editor-windows ed)) 1)
+ (check-true (string-contains? (editor-last-message ed) "Only one"))
+ (keys! ed "C-x" "2")
+ (keys! ed "C-x" "2")
+ (check-equal? (length (editor-windows ed)) 3)
+ (keys! ed "C-x" "1")
+ (check-equal? (length (editor-windows ed)) 1)
+ (keys! ed "C-x" "3")
+ (keys! ed "C-x" "0")
+ (check-equal? (length (editor-panes ed)) 1))
 
 (test-case
  "M-y rotates the kill ring"

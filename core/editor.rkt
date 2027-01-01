@@ -222,7 +222,11 @@
                       (cons 'b 'switch-buffer)
                       (cons 'k 'kill-buffer)
                       (cons 'u 'undo)
-                      (cons 'C-f 'find-file))))
+                      (cons '2 'split-window-below)
+                      (cons '3 'split-window-right)
+                      (cons 'o 'other-window)
+                      (cons '0 'delete-window)
+                      (cons '1 'delete-other-windows))))
     (cons 'C-a 'beginning-of-line)
     (cons 'C-e 'end-of-line)
     (cons 'C-b 'backward-char)
@@ -495,6 +499,37 @@
 
 (define-command switch-buffer (ed arg) "Switch to another buffer."
   (editor-switch-buffer! ed))
+
+;; ---- windows ----
+;;
+;; Splits show the current buffer twice; the second pane is where you put the
+;; other file. Everything about layout is in the window tree, so these commands
+;; are the only place the rest of the editor notices that windows exist.
+
+(define-command split-window-below (ed arg) "Split the window, one pane above the other."
+  (editor-split-window! ed 'v)
+  (editor-echo ed "Split below"))
+
+(define-command split-window-right (ed arg) "Split the window, one pane beside the other."
+  (editor-split-window! ed 'h)
+  (editor-echo ed "Split right"))
+
+(define-command other-window (ed arg) "Move to the next window."
+  (editor-other-window! ed)
+  (editor-ensure-visible! ed)
+  (editor-echo ed (format "Window ~a of ~a"
+                          (add1 (or (index-of (editor-windows ed) (editor-cur-window ed) eq?) 0))
+                          (length (editor-windows ed)))))
+
+(define-command delete-window (ed arg) "Close this window."
+  (if (editor-delete-window! ed)
+      (begin (editor-ensure-visible! ed) (editor-echo ed "Window closed"))
+      (editor-echo ed "Only one window")))
+
+(define-command delete-other-windows (ed arg) "Close every window but this one."
+  (editor-delete-other-windows! ed)
+  (editor-ensure-visible! ed)
+  (editor-echo ed "One window"))
 
 (define-command kill-buffer (ed arg) "Close the current buffer."
   (editor-kill-buffer! ed))
@@ -815,6 +850,8 @@
     undo redo save-buffer write-file find-file switch-buffer kill-buffer quit-editor
     yank-pop git-status git-diff-buffer
     open-at-point revert-buffer list-buffers
+    split-window-below split-window-right other-window
+    delete-window delete-other-windows
     search replace execute-command describe-command toggle-line-numbers save-and-quit
     search-backward goto-line beginning-of-buffer end-of-buffer
     project-search next-error previous-error
@@ -890,9 +927,10 @@
   ed)
 
 (define (editor-ensure-visible! ed)
-  ;; Keep the cursor inside the text rows. Scrolling is the core's job, like
-  ;; everything else about the screen: the page gets rows already chosen.
-  (define text-h (max 1 (- (editor-height ed) 2)))
+  ;; Keep the cursor inside the text rows of the window it belongs to. Scrolling
+  ;; is the core's job, like everything else about the screen: the page gets
+  ;; rows already chosen.
+  (define text-h (max 1 (- (list-ref (editor-active-pane ed) 4) 1)))
   (define line (buffer-point-line (editor-current-buffer ed)))
   (cond
     [(< line (editor-top ed)) (set-editor-top! ed line)]

@@ -99,6 +99,21 @@ character occupies two cells and a zero-width mark none. If the two tables
 disagree, the row drifts after the first wide character, so a change to one is
 a change to the other.
 
+## Windows and layout
+
+Windows are a tree in the editor state, not a part of the page: a leaf is
+`(window buffer top)` and a split is `('h w ...)` or `('v w ...)`. Splits divide
+their rectangle evenly, which is the whole layout algorithm, and `core/state.rkt`
+turns the tree into rectangles (`pane-rects`). Each pane paints its own text rows
+and its own mode line, and only the active window paints a cursor, so two panes
+on the same file stay distinguishable.
+
+`C-x 2` and `C-x 3` split below and right, `C-x o` moves between windows, and
+`C-x 0` / `C-x 1` close one or all others. Point stays in the buffer, so two
+windows on one buffer share it; the split is useful because the second pane can
+be pointed at another file. The frame reports a `panes` array for tests, but the
+page needs nothing new: it already paints runs at absolute coordinates.
+
 ## Completion
 
 `core/completion.rkt` holds the part of TAB that has no state: prefix matching,
