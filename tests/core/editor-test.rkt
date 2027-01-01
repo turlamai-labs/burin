@@ -284,6 +284,29 @@
  (check-equal? (length (editor-panes ed)) 1))
 
 (test-case
+ "M-x project-tree shows the tree beside the code and open-at-point follows it"
+ (define dir (make-temporary-file "burin-tree-ed-~a" 'directory))
+ (make-directory* (build-path dir "core"))
+ (define file (build-path dir "core" "one.rkt"))
+ (call-with-output-file file #:exists 'truncate (lambda (out) (display "hello\n" out)))
+ (parameterize ([current-directory dir])
+   (define ed (new-ed "code"))
+   (run-command ed 'project-tree)
+   (check-equal? (length (editor-windows ed)) 2)
+   ;; Focus stays on the code pane; the tree is the other window.
+   (check-equal? (buffer-name (editor-current-buffer ed)) "test")
+   (define tree-win (findf (lambda (w) (string=? (buffer-name (window-buffer w)) "*Tree*"))
+                           (editor-windows ed)))
+   (check-true (and tree-win #t))
+   (define tree (window-buffer tree-win))
+   (check-true (string-contains? (buffer-text tree) "  one.rkt"))
+   ;; Walking to it and opening the line under point opens the file.
+   (set-editor-cur-window! ed tree-win)
+   (buffer-point-set! tree 1 0)
+   (run-command ed 'open-at-point)
+   (check-equal? (buffer-name (editor-current-buffer ed)) "one.rkt")))
+
+(test-case
  "M-y rotates the kill ring"
  (define ed (new-ed ""))
  (editor-kill! ed "one")

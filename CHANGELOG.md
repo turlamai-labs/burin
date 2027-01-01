@@ -8,6 +8,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/) and
 
 ### Added
 
+- `M-x project-tree` opens the project's files in a pane beside the code;
+  `M-x open-at-point` on a line opens that file. Skipped directories, path
+  separators and the entry cap live in `core/tree.rkt`.
 - Splits: `C-x 2` splits below, `C-x 3` splits right, `C-x o` moves to the next
   window, `C-x 0` and `C-x 1` close one or all others. Each pane has its own mode
   line and only the active pane draws the cursor.

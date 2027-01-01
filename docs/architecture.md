@@ -99,6 +99,16 @@ character occupies two cells and a zero-width mark none. If the two tables
 disagree, the row drifts after the first wide character, so a change to one is
 a change to the other.
 
+## Project tree
+
+`M-x project-tree` puts the project's files in a pane beside the code. The tree
+is a buffer of indented names, and the row it came from is kept in the editor's
+options, so `M-x open-at-point` on a line opens the file that line names instead
+of guessing from a basename. `core/tree.rkt` is a pure function from a directory
+to rows: skipped directories (`.git`, `node_modules`, compiled output) are named
+once, separators are normalized so Windows and POSIX produce the same text, and
+the result is capped so a huge repository cannot flood a buffer.
+
 ## Windows and layout
 
 Windows are a tree in the editor state, not a part of the page: a leaf is
