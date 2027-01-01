@@ -131,58 +131,69 @@
 
 (define (digit-count n) (string-length (number->string (max 1 n))))
 
+(define (render-pane! s rect ed active?)
+  (define-values (win x y w h) (apply values rect))
+  (define b (window-buffer win))
+  (define text-h (max 0 (- h 1)))           ; the last row is this pane's mode line
+  (define numbers? (and (editor-option-ref ed 'line-numbers? #f) #t))
+  (define digits (digit-count (buffer-line-count b)))
+  (define gutter (if numbers? (+ digits 1) 0))
+  (define top (window-top win))
+  (define cursor (buffer-point b))
+  (define cur-line (car cursor))
+  (define cur-col (cdr cursor))
+
+  (for ([row (in-range text-h)])
+    (define gy (+ y row))
+    (define line (+ top row))
+    (cond
+      [(< line (buffer-line-count b))
+       (define raw (buffer-line b line))
+       (when numbers?
+         (define label (number->string (add1 line)))
+         (screen-put-text! s gy (+ x (- digits (string-length label))) label 'gutter))
+       (screen-put-text! s gy (+ x gutter) raw 'default)
+       (define visual-col
+         (for/fold ([c (+ x gutter)]) ([i (in-range 0 (min cur-col (string-length raw)))])
+           (if (char=? (string-ref raw i) #\tab)
+               (* 8 (add1 (quotient c 8)))
+               (+ c (char-width (string-ref raw i))))))
+       (when (and active? (= line cur-line))
+         (define ch (if (< cur-col (string-length raw)) (string-ref raw cur-col) #\space))
+         ;; A tab is already painted as spaces; the cursor must not repaint it
+         ;; as a control character.
+         (screen-put! s gy visual-col (if (char=? ch #\tab) #\space ch) 'cursor))]
+      [else
+       ;; Vim's end-of-buffer marker sits at the first text column.
+       (screen-put-text! s gy (+ x gutter) "~" 'gutter)]))
+
+  ;; Mode line: name, mode, modified marker, position.
+  (define name (buffer-display-name* b))
+  (define mode (let ([m (editor-option-ref ed 'major-mode #f)])
+                 (if m (major-mode-label* m) "Fundamental")))
+  (define mod (if (buffer-modified? b) " *" " -"))
+  (define pos (format " ~a:~a " (add1 cur-line) (add1 cur-col)))
+  ;; With several panes the active one is marked, because the cursor alone is
+  ;; not enough when two panes show the same file.
+  (define mark (if (eq? (length (editor-windows ed)) 1) " " (if active? "* " "  ")))
+  (define status (string-append mark name "  " mode mod " " (if (buffer-path b) (path->string (buffer-path b)) "[no file]") pos))
+  (define my (- (+ y h) 1))
+  (screen-put-text! s my x status 'mode-line)
+  (for ([cx (in-range (+ x (string-length status)) (+ x w))])
+    (screen-put! s my cx #\space 'mode-line))
+  (void))
+
 (define (render-screen ed [prev #f])
   ;; Builds the full grid for the current editor state. `prev` only decides
   ;; the size, so a resize repaints everything.
   (define w (editor-width ed))
   (define h (editor-height ed))
   (define s (make-screen w h))
-  (define b (editor-current-buffer ed))
-  (define text-h (max 1 (- h 2)))           ; mode line and echo line
-  (define numbers? (and (editor-option-ref ed 'line-numbers? #f) #t))
-  ;; The gutter is the line number right-aligned in `digits` cells, then one
-  ;; blank: text starts at a fixed column whether the file has 9 or 900 lines.
-  (define digits (digit-count (buffer-line-count b)))
-  (define gutter (if numbers? (+ digits 1) 0))
-  (define top (editor-top ed))
-  (define cursor (buffer-point b))
-  (define cur-line (car cursor))
-  (define cur-col (cdr cursor))
-
-  (for ([y (in-range text-h)])
-    (define line (+ top y))
-    (cond
-      [(< line (buffer-line-count b))
-       (define raw (buffer-line b line))
-       (when numbers?
-         (define label (number->string (add1 line)))
-         (screen-put-text! s y (- digits (string-length label)) label 'gutter))
-       (screen-put-text! s y gutter raw 'default)
-       (define visual-col
-         (for/fold ([c gutter]) ([i (in-range 0 (min cur-col (string-length raw)))])
-           (if (char=? (string-ref raw i) #\tab)
-               (* 8 (add1 (quotient c 8)))
-               (+ c (char-width (string-ref raw i))))))
-       (when (= line cur-line)
-         (define ch (if (< cur-col (string-length raw)) (string-ref raw cur-col) #\space))
-         ;; A tab is already painted as spaces; the cursor must not repaint it
-         ;; as a control character.
-         (screen-put! s y visual-col (if (char=? ch #\tab) #\space ch) 'cursor))]
-      [else
-       ;; Vim's end-of-buffer marker sits at the first text column.
-       (screen-put-text! s y gutter "~" 'gutter)]))
-
-  ;; Mode line: name, mode, modified marker, position.
-  (define name (buffer-display-name* b))
-  (define mode (or (and (editor-option-ref ed 'major-mode #f)
-                        (let ([m (editor-option-ref ed 'major-mode #f)])
-                          (and m (major-mode-label* m))))
-                   "Fundamental"))
-  (define mod (if (buffer-modified? b) " *" " -"))
-  (define pos (format " ~a:~a " (add1 cur-line) (add1 cur-col)))
-  (define status (string-append " " name "  " mode mod " " (if (buffer-path b) (path->string (buffer-path b)) "[no file]") pos))
-  (screen-put-text! s (- h 2) 0 status 'mode-line)
-  (for ([x (in-range (string-length status) w)]) (screen-put! s (- h 2) x #\space 'mode-line))
+  (define active (editor-cur-window ed))
+  ;; The bottom row is the echo area for the whole frame; everything above it
+  ;; is divided between the panes.
+  (for ([rect (in-list (pane-rects (editor-layout ed) 0 0 w (max 2 (- h 1))))])
+    (render-pane! s rect ed (eq? (car rect) active)))
 
   ;; Echo area or minibuffer.
   (define echo
@@ -206,6 +217,17 @@
           'cursor (hasheq 'line (car (buffer-point (editor-current-buffer ed)))
                           'col (cdr (buffer-point (editor-current-buffer ed)))
                           'mode (symbol->string (vim-state-mode (editor-vim ed))))
+          ;; The page draws runs and nothing else, so panes are reported for
+          ;; tests and for anything that wants to know where the split is, not
+          ;; because the page needs to lay them out.
+          'panes (for/list ([rect (in-list (pane-rects (editor-layout ed) 0 0 (editor-width ed)
+                                                       (max 2 (- (editor-height ed) 1))))])
+                   (hasheq 'x (list-ref rect 1)
+                           'y (list-ref rect 2)
+                           'width (list-ref rect 3)
+                           'height (list-ref rect 4)
+                           'active (eq? (car rect) (editor-cur-window ed))
+                           'buffer (buffer-name (window-buffer (car rect)))))
           'runs (for/list ([r (in-list (frame-runs prev (render-screen ed)))])
                   (run->jsexpr r))))
 

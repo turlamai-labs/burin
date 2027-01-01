@@ -8,6 +8,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/) and
 
 ### Added
 
+- Splits: `C-x 2` splits below, `C-x 3` splits right, `C-x o` moves to the next
+  window, `C-x 0` and `C-x 1` close one or all others. Each pane has its own mode
+  line and only the active pane draws the cursor.
 - `M-x open-at-point` follows the file named on the current line, so a line in
   `*Search*` (`path:line: text`) or `*Git*` (` M path`) is a place you can go.
 - `M-x revert-buffer` reloads the current file from disk, and `M-x list-buffers`
@@ -48,6 +51,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/) and
 
 ### Changed
 
+- A numeric key spec (`C-x 2`) is normalized when a keymap is built or
+  consulted, so a binding written with a digit matches the key the page reports.
 - A plugin builds its extensions from the context hash (`command`, `mode`,
   `echo`) instead of requiring `core/` modules, so the API is one versioned
   surface rather than an import list.
