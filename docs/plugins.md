@@ -53,6 +53,9 @@ from the editor's internals, and does not `require` any `core/` module.
 | `command` | `(name proc documentation)` → a `command` struct owned by this plugin. |
 | `mode` | `(name label extensions)` → a `major-mode`. |
 | `echo` | `(ed text)` — the echo area, the only output a plugin gets today. |
+| `slot` | `(name renderer)` — paint a panel; see `ui-slot` below. |
+| `read-buffer` | `(ed)` → the current buffer's text; needs `buffer-read`. |
+| `buffer-names` | `(ed)` → names of the open buffers; needs `buffer-read`. |
 | `permitted?` | `(permission)` → boolean. |
 | `require-permission!` | `(permission)` — raises unless the manifest declared it. |
 
@@ -77,11 +80,34 @@ refused rather than half-loaded.
 | `keymap` | 1 | a named `keymap`, bindable from settings |
 | `mode` | 1 | a `major-mode`, registered for its file extensions |
 | `hook` | 1 | `(cons hook-symbol procedure)` |
-| `ui-slot` | 1 | `(cons slot-symbol renderer)` for the frame |
+| `ui-slot` | 1 | `(cons slot-symbol renderer)`, text for a panel |
 | `service` | 1 | `(cons service-symbol handler)`, long-running work |
 
 Registering the same id twice replaces the first value. That is what REPL
 re-evaluation and plugin reload need, and it keeps `where-is` honest.
+
+### Panels: the `ui-slot` point
+
+A plugin does not draw. It hands the editor a function from the editor to text,
+and the editor decides where the text goes: `M-x show-panel <name>` renders it
+into `*Panel: <name>*` in the other window, the same way the project tree
+opens, and `M-x refresh-panel` redraws from inside the panel. The renderer
+returns a string or a list of lines; an error is caught and shown as
+`Panel error: ...` in that panel only.
+
+```racket
+(define (activate ctx)
+  ((hash-ref ctx 'require-permission!) 'buffer-read)
+  ((hash-ref ctx 'slot) 'stats
+   (lambda (ed)
+     (list (format "bytes  ~a" (string-length ((hash-ref ctx 'read-buffer) ed)))))))
+```
+
+`M-x panels` lists what is on offer, with the owning plugin, and TAB in
+`show-panel` completes slot names. `plugins/sample-stats` is a working example.
+Two properties are deliberate: a plugin that never draws costs nothing until its
+slot is asked for, and a slot lives in the same registry as every other
+extension, so `reset-plugins!` forgets it with the rest.
 
 ## Permissions
 

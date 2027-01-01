@@ -520,6 +520,64 @@
      (editor-other-window! ed)])           ; the tree opens beside the code, not on it
   (editor-echo ed (format "~a entries under ~a" (length rows) (path->string root))))
 
+(define-command panels (ed arg) "List the panels plugins offer."
+  (define slots (plugin-slots))
+  (editor-show-buffer! ed "*Panels*"
+                       (if (null? slots)
+                           "No plugin offers a panel"
+                           (string-join (for/list ([s (in-list slots)])
+                                          (format "~a  ~a" (car s) (cadr s)))
+                                        "\n")))
+  (editor-echo ed (format "~a panel~a" (length slots) (if (= 1 (length slots)) "" "s"))))
+
+(define (panel-buffer-name name) (format "*Panel: ~a*" name))
+
+(define (editor-draw-panel! ed name)
+  ;; A panel is text: the plugin computes it, the editor puts it in a buffer.
+  ;; A renderer that throws costs its own panel and nothing else.
+  (define renderer (plugin-slot-renderer name))
+  (cond
+    [(not renderer) (editor-echo ed (format "No plugin offers a panel called ~a" name))]
+    [else
+     (define text
+       (with-handlers ([exn:fail? (lambda (e) (format "Panel error: ~a" (exn-message e)))])
+         (define drawn (renderer ed))
+         (cond
+           [(string? drawn) drawn]
+           [(list? drawn) (string-join (map (lambda (l) (if (string? l) l (format "~a" l))) drawn) "\n")]
+           [else (format "~a" drawn)])))
+     (define existing (findf (lambda (w) (string=? (buffer-name (window-buffer w)) (panel-buffer-name name)))
+                             (editor-windows ed)))
+     (cond
+       [existing
+        (define prev (editor-cur-window ed))
+        (set-editor-cur-window! ed existing)
+        (editor-show-buffer! ed (panel-buffer-name name) text)
+        (set-editor-cur-window! ed prev)]
+       [else
+        (when (= (length (editor-windows ed)) 1) (editor-split-window! ed 'h))
+        (editor-show-buffer! ed (panel-buffer-name name) text)
+        (editor-other-window! ed)])
+     (editor-echo ed (format "Panel ~a" name))]))
+
+(define-command show-panel (ed arg) "Show a panel a plugin offers."
+  (cond
+    [(null? (plugin-slots)) (editor-echo ed "No plugin offers a panel")]
+    [else
+     (editor-minibuffer-start!
+      ed "Panel: "
+      (lambda (ed text)
+        (unless (string=? text "")
+          (editor-draw-panel! ed (string->symbol text))))
+      'panel "")]))
+
+(define-command refresh-panel (ed arg) "Redraw the panel in this buffer."
+  (define name (buffer-name (buf ed)))
+  (define m (regexp-match #rx"^\\*Panel: (.+)\\*$" name))
+  (cond
+    [m (editor-draw-panel! ed (string->symbol (cadr m)))]
+    [else (editor-echo ed "This buffer is not a panel")]))
+
 (define-command recent-files (ed arg) "Show the files opened lately."
   (define paths (recent-load))
   (editor-show-buffer! ed "*Recent*"
@@ -793,6 +851,7 @@
     [(buffer) (map buffer-display-name (editor-buffers ed))]
     [(file) (path-candidates text)]
     [(ex) ex-command-names]
+    [(panel) (map (lambda (s) (symbol->string (car s))) (plugin-slots))]
     [else '()]))
 
 (define (completion-report ed text candidates n)
@@ -919,6 +978,7 @@
     yank-pop git-status git-diff-buffer
     open-at-point revert-buffer list-buffers
     project-tree recent-files
+    panels show-panel refresh-panel
     split-window-below split-window-right other-window
     delete-window delete-other-windows
     search replace execute-command describe-command toggle-line-numbers save-and-quit
