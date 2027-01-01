@@ -147,8 +147,25 @@ windows on one buffer share it; the split is useful because the second pane can
 be pointed at another file. The frame reports a `panes` array for tests, but the
 page needs nothing new: it already paints runs at absolute coordinates.
 
-## Panels from plugins
+## Running commands
 
+`core/run.rkt` is the whole of it: a command line splits on whitespace with
+double quotes grouping (no shell, no `cmd.exe`, no surprises), the program runs
+with the editor's ports bound to string ports so both streams are captured, and
+the result is a hash of exit code and output. Builds and one-off commands are
+the same call — `M-x compile` and `M-x shell-command` differ only in the buffer
+they write and in whether they offer the project's own command (`make`,
+`npm test`, `raco make main.rkt`, in that order of preference).
+
+Diagnostics are the interesting half. `parse-diagnostics` accepts
+`path:line:column: message` and `path:line: message`, and refuses everything
+else: a line only counts when the file it names exists. That keeps `note: 3
+warnings` from becoming a place to go, which is what makes `M-g n` usable after
+a failed build. The places go into the same `search-matches` list the project
+search fills, so the editor has one error list and one key to walk it, whoever
+produced it — and the jump message names the file and line it moved to.
+
+## Panels from plugins
 A plugin does not draw; it registers a renderer with `(hash-ref ctx 'slot)` and
 the editor decides where text goes. `M-x show-panel <name>` renders into
 `*Panel: <name>*` in the other window — the same placement the project tree
