@@ -45,8 +45,10 @@
          ;; `git-status` is also a command name, so the function it calls is
          ;; imported under a different name.
          (rename-in "git.rkt" [git-status git-working-tree-status])
+         "highlight.rkt"
          "keys.rkt"
          "keymap.rkt"
+         "lsp.rkt"
          "modal.rkt"
          "modes.rkt"
          "plugin.rkt"
@@ -376,6 +378,16 @@
 (define (buffer-or-cwd ed)
   (or (buffer-path (buf ed)) (current-directory)))
 
+(define (buffer-directory ed)
+  ;; Where to run a program for this buffer: its own folder. `buffer-or-cwd` is
+  ;; the file itself, which is a fine place to start looking for a repository and
+  ;; the wrong place to start a process.
+  (define path (buffer-path (buf ed)))
+  (cond
+    [(not path) (current-directory)]
+    [(directory-exists? path) path]
+    [else (or (path-only path) (current-directory))]))
+
 (define-command git-status (ed arg) "Show the working tree status in a buffer."
   (define root (git-root (buffer-or-cwd ed)))
   (cond
@@ -456,7 +468,7 @@
                                   (if (= 1 (length diagnostics)) "" "s"))]))]))
 
 (define-command compile (ed arg) "Run the project's build command."
-  (define dir (buffer-or-cwd ed))
+  (define dir (buffer-directory ed))
   (define suggested (default-build-command dir))
   (editor-minibuffer-start!
    ed (if suggested (format "Compile (~a): " suggested) "Compile: ")
@@ -468,7 +480,7 @@
    'compile (or suggested "")))
 
 (define-command shell-command (ed arg) "Run a command and show its output."
-  (define dir (buffer-or-cwd ed))
+  (define dir (buffer-directory ed))
   (editor-minibuffer-start!
    ed "Shell command: "
    (lambda (ed text)
@@ -517,7 +529,7 @@
      (editor-echo ed "Terminal")]
     [else
      (with-handlers ([exn:fail? (lambda (e) (editor-echo ed (exn-message e)))])
-       (define t (terminal-spawn shell (buffer-or-cwd ed)))
+       (define t (terminal-spawn shell (buffer-directory ed)))
        (editor-option-set! ed 'terminal t)
        (editor-option-set! ed 'terminal-reported? #f)
        (editor-show-buffer! ed "*Terminal*" "")
@@ -539,6 +551,155 @@
      (define text (string-trim (buffer-line b (buffer-point-line b))))
      (terminal-send! t text)
      (editor-echo ed (if (string=? text "") "Sent an empty line" (format "Sent: ~a" text)))]))
+
+;; ---------------- language servers ----------------
+;;
+;; One server per editor. It is started on demand from `BURIN_LSP` (or the
+;; `lsp-command` option), told about the buffer before every question, and asked
+;; only the two things the editor can show without a UI of its own: where a name
+;; is defined, and what it means.
+
+(define (editor-lsp-command ed)
+  (or (editor-option-ref ed 'lsp-command #f) (getenv "BURIN_LSP") #f))
+
+(define (editor-lsp-live? ed)
+  (define l (editor-option-ref ed 'lsp #f))
+  (and l (lsp-alive? l) #t))
+
+(define (editor-lsp-start! ed command)
+  (define words (if (string? command) (split-command-line command) command))
+  (cond
+    [(null? words) (editor-echo ed "No language server command")]
+    [else
+     (with-handlers ([exn:fail? (lambda (e) (editor-echo ed (exn-message e)) #f)])
+       (define l (lsp-start words (buffer-directory ed)))
+       (editor-option-set! ed 'lsp l)
+       (editor-option-set! ed 'lsp-open '())
+       (lsp-request! l "initialize"
+                     (hasheq 'processId #f
+                             'rootUri (path->uri (buffer-directory ed))
+                             'capabilities (hasheq)))
+       (lsp-notify! l "initialized" (hasheq))
+       l)]))
+
+(define (editor-lsp-sync! ed l)
+  ;; The server is told the whole buffer each time: the editor has no incremental
+  ;; story worth the extra protocol, and a full replace is always correct.
+  (define b (buf ed))
+  (define path (buffer-path b))
+  (when path
+    (define uri (path->uri path))
+    (define text (buffer-text b))
+    (cond
+      [(member uri (editor-option-ref ed 'lsp-open '()))
+       (lsp-notify! l "textDocument/didChange"
+                    (hasheq 'textDocument (hasheq 'uri uri)
+                            'contentChanges (list (hasheq 'text text))))]
+      [else
+       (editor-option-set! ed 'lsp-open (cons uri (editor-option-ref ed 'lsp-open '())))
+       (lsp-notify! l "textDocument/didOpen"
+                    (hasheq 'textDocument (hasheq 'uri uri 'languageId (symbol->string
+                                                                        (language-for-path path))
+                                                  'version 1 'text text)))])))
+
+(define (editor-lsp-position ed)
+  (define b (buf ed))
+  (hasheq 'line (buffer-point-line b) 'character (buffer-point-col b)))
+
+(define (editor-lsp-absorb! ed l)
+  ;; A server publishes diagnostics whenever it likes, not only in answers. What
+  ;; arrived goes into the same error list a build fills, so M-g n walks it.
+  (define ds (lsp-take-diagnostics! l))
+  (when (pair? ds)
+    (define root (buffer-directory ed))
+    (editor-option-set! ed 'diagnostics ds)
+    (editor-option-set! ed 'search-matches
+                        (for/list ([d (in-list ds)]) (list (car d) (cadr d) (cadddr d))))
+    (editor-option-set! ed 'search-root root)
+    (editor-option-set! ed 'search-index -1))
+  ds)
+
+(define (editor-lsp-request ed method)
+  ;; -> the answer, or #f with the reason already in the echo area.
+  (define command (editor-lsp-command ed))
+  (define l (or (and (editor-lsp-live? ed) (editor-option-ref ed 'lsp #f))
+                (and command (editor-lsp-start! ed command))))
+  (cond
+    [(not l)
+     (editor-echo ed "No language server: set BURIN_LSP or M-x language-server")
+     #f]
+    [(not (buffer-path (buf ed)))
+     (editor-echo ed "This buffer has no file")
+     #f]
+    [else
+     (with-handlers ([exn:fail? (lambda (e) (editor-echo ed (exn-message e)) #f)])
+       (editor-lsp-sync! ed l)
+       (define answer
+         (lsp-request! l method
+                       (hasheq 'textDocument (hasheq 'uri (path->uri (buffer-path (buf ed))))
+                               'position (editor-lsp-position ed))))
+       (editor-lsp-absorb! ed l)
+       answer)]))
+
+(define-command language-server (ed arg) "Start a language server."
+  (define suggested (or (editor-lsp-command ed) ""))
+  (editor-minibuffer-start!
+   ed (format "Language server (~a): " suggested)
+   (lambda (ed text)
+     (define command (if (string=? text "") suggested text))
+     (unless (string=? command "")
+       (when (editor-lsp-live? ed) (lsp-stop! (editor-option-ref ed 'lsp #f)))
+       (editor-option-set! ed 'lsp-command command)
+       (when (editor-lsp-start! ed command) (editor-echo ed "Language server started"))))
+   'shell suggested))
+
+(define-command lsp-definition (ed arg) "Go to where the name under point is defined."
+  (define result (editor-lsp-request ed "textDocument/definition"))
+  (when result
+    (define where (location-of result))
+    (cond
+      [(not where) (editor-echo ed "No definition found")]
+      [else
+       (define-values (path line col) (values (car where) (cadr where) (caddr where)))
+       (editor-open-file! ed path)
+       (buffer-point-set! (buf ed) line (min col (buffer-line-length (buf ed) line)))
+       (editor-ensure-visible! ed)
+       (editor-echo ed (format "~a:~a" (path->string (file-name-from-path path)) (add1 line)))])))
+
+(define-command lsp-hover (ed arg) "Show what the name under point means."
+  (define result (editor-lsp-request ed "textDocument/hover"))
+  (when result
+    (define text (string-trim (hover-text result)))
+    (cond
+      [(string=? text "") (editor-echo ed "Nothing to say about that")]
+      [else
+       ;; The answer is worth keeping, but not worth leaving the file for.
+       (define back (buffer-name (editor-current-buffer ed)))
+       (editor-show-buffer! ed "*Hover*" text)
+       (editor-switch-buffer! ed back)
+       (editor-echo ed (car (string-split text "\n")))])))
+
+(define-command lsp-diagnostics (ed arg) "List what the language server complains about."
+  (define ds (editor-option-ref ed 'diagnostics '()))
+  (cond
+    [(null? ds) (editor-echo ed "No diagnostics")]
+    [else
+     (editor-show-buffer! ed "*Diagnostics*"
+                          (string-join
+                           (for/list ([d (in-list ds)])
+                             ;; The server counts from zero; people count from one.
+                             (diagnostic-line (list (car d) (add1 (cadr d)) (add1 (caddr d)) (cadddr d))))
+                           "\n"))
+     (editor-echo ed (format "~a diagnostic~a" (length ds) (if (= 1 (length ds)) "" "s")))]))
+
+(define-command lsp-stop (ed arg) "Stop the language server."
+  (define l (editor-option-ref ed 'lsp #f))
+  (cond
+    [l (lsp-stop! l)
+        (editor-option-set! ed 'lsp #f)
+        (editor-option-set! ed 'lsp-open '())
+        (editor-echo ed "Language server stopped")]
+    [else (editor-echo ed "No language server is running")]))
 
 (define-command kill-region (ed arg) "Kill the active region."
   (define b (buf ed))
@@ -1118,6 +1279,7 @@
     panels show-panel refresh-panel
     compile shell-command
     terminal terminal-send racket-repl
+    language-server lsp-definition lsp-hover lsp-diagnostics lsp-stop
     split-window-below split-window-right other-window
     delete-window delete-other-windows
     search replace execute-command describe-command toggle-line-numbers save-and-quit
@@ -1206,5 +1368,9 @@
      (set-editor-top! ed (max 0 (- (add1 line) text-h)))]
     [else (void)])
   ed)
+
+
+
+
 
 
