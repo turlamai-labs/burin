@@ -1,4 +1,4 @@
-#lang racket/base
+﻿#lang racket/base
 ;; The tree module is pure: a directory in, lines out.
 (require rackunit
          racket/file
@@ -57,3 +57,72 @@
  (define dir (make-temporary-file "burin-tree-empty-~a" 'directory))
  (check-equal? (tree-rows dir) '())
  (check-equal? (tree-text '()) ""))
+
+;; ---- editing the tree ----
+
+(test-case
+ "a new file appears in the tree, and making it twice is refused"
+ (define dir (make-project))
+ (define made (tree-new-file! dir "core/notes.txt"))
+ (check-true (path? made))
+ (check-true (file-exists? made))
+ (check-not-false (member "core/notes.txt" (project-files dir)))
+ (define again (tree-new-file! dir "core/notes.txt"))
+ (check-true (error-result? again))
+ (check-equal? (cdr again) "core/notes.txt is already there"))
+
+(test-case
+ "a new file makes its parent directory"
+ (define dir (make-project))
+ (define made (tree-new-file! dir "docs/design/one.md"))
+ (check-true (file-exists? made))
+ (check-true (directory-exists? (build-path dir "docs" "design"))))
+
+(test-case
+ "a new file cannot take a directory's name"
+ (define dir (make-project))
+ (define result (tree-new-file! dir "core"))
+ (check-true (error-result? result))
+ (check-equal? (cdr result) "core is a directory")
+ (check-true (error-result? (tree-new-file! dir "   "))))
+
+(test-case
+ "a new directory appears as a row"
+ (define dir (make-project))
+ (check-not-false (path? (tree-new-directory! dir "core/sub")))
+ (check-not-false (member "core/sub" (map car (tree-rows dir))))
+ (define clash (tree-new-directory! dir "main.rkt"))
+ (check-true (error-result? clash))
+ (check-equal? (cdr clash) "main.rkt is a file"))
+
+(test-case
+ "renaming moves the contents and refuses to overwrite"
+ (define dir (make-project))
+ (define new (tree-rename! dir "core/deep" "core/shallow"))
+ (check-true (path? new))
+ (check-true (file-exists? (build-path dir "core" "shallow" "leaf.rkt")))
+ (check-false (directory-exists? (build-path dir "core" "deep")))
+ (define clash (tree-rename! dir "main.rkt" "core/buffer.rkt"))
+ (check-true (error-result? clash))
+ (check-equal? (cdr clash) "core/buffer.rkt is already there")
+ (check-true (error-result? (tree-rename! dir "nope.rkt" "other.rkt")))
+ (check-equal? (cdr (tree-rename! dir "main.rkt" "main.rkt")) "The name is unchanged"))
+
+(test-case
+ "deleting a file removes it, deleting a directory removes what is in it"
+ (define dir (make-project))
+ (check-true (path? (tree-delete! dir "main.rkt")))
+ (check-false (file-exists? (build-path dir "main.rkt")))
+ (check-true (path? (tree-delete! dir "core/deep")))
+ (check-false (directory-exists? (build-path dir "core" "deep")))
+ (define gone (tree-delete! dir "nope.rkt"))
+ (check-true (error-result? gone))
+ (check-equal? (cdr gone) "nope.rkt is not there"))
+
+(test-case
+ "deleting the project root is refused, however it is spelled"
+ (define dir (make-project))
+ (check-true (error-result? (tree-delete! dir "")))
+ (check-equal? (cdr (tree-delete! dir ".")) "That is the project root")
+ (check-true (directory-exists? dir)))
+
