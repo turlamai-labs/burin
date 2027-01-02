@@ -147,6 +147,25 @@ visiting the old name, so saving afterwards writes to the file that exists.
 A tree lists empty directories too. Otherwise a directory would vanish the moment
 it was made, and `tree-new-directory` would look like it had failed.
 
+## Outline
+
+`M-x outline` puts the current file's definitions in a pane beside it: one line
+per top-level form that names something, as `path:line: kind name`. The list is
+the shape `open-at-point` already follows, so getting from the list to the
+definition is the same command as getting from a search hit or a git status line,
+and there is one way to jump instead of three.
+
+`core/outline.rkt` is the reader's view, not the expander's: it blanks the
+`#lang` line (which would otherwise make `read-syntax` read the whole file as one
+module) and then reads one datum at a time, taking the line from the syntax
+object rather than from the port. A file that stops being Racket keeps the
+definitions it had already read and stops there, because an outline is a
+convenience and a half-written form is a person mid-sentence, not an error.
+
+The jump is a line number, not a position: `open-at-point` resolves the path
+against the project root, or uses it as given when it is absolute, which is what
+lets a panel name a file from anywhere.
+
 ## Windows and layout
 
 Windows are a tree in the editor state, not a part of the page: a leaf is

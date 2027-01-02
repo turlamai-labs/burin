@@ -422,6 +422,38 @@
    (check-equal? (tree-text (tree-rows dir)) "scratch/")))
 
 (test-case
+ "M-x outline lists definitions and open-at-point follows one"
+ (define dir (make-temporary-file "burin-outline-~a" 'directory))
+ (define file (build-path dir "one.rkt"))
+ (call-with-output-file file #:exists 'truncate
+   (lambda (out)
+     (display "#lang racket/base\n(define x 1)\n\n(define (f a)\n  a)\n" out)))
+ (parameterize ([current-directory dir])
+   (define ed (new-ed "code"))
+   (editor-open-file! ed file)
+   (run-command ed 'outline)
+   (check-equal? (editor-last-message ed) "2 definitions")
+   (define out-win (findf (lambda (w) (string=? (buffer-name (window-buffer w)) "*Outline*"))
+                          (editor-windows ed)))
+   (check-true (and out-win #t))
+   (check-equal? (buffer-text (window-buffer out-win)) "one.rkt:2: define x\none.rkt:4: define f")
+   ;; Following the second line lands on the definition, not near it.
+   (set-editor-cur-window! ed out-win)
+   (buffer-point-set! (window-buffer out-win) 1 0)
+   (run-command ed 'open-at-point)
+   (check-equal? (buffer-name (editor-current-buffer ed)) "one.rkt")
+   (check-equal? (buffer-point-line (editor-current-buffer ed)) 3)))
+
+(test-case
+ "outline answers for a buffer with no file, and for prose"
+ (define ed (new-ed "This is a note.\n"))
+ (run-command ed 'outline)
+ (check-equal? (editor-last-message ed) "0 definitions")
+ (define out-win (findf (lambda (w) (string=? (buffer-name (window-buffer w)) "*Outline*"))
+                        (editor-windows ed)))
+ (check-equal? (buffer-text (window-buffer out-win)) "No definitions in test"))
+
+(test-case
  "a comment in a Racket file reaches the page as a coloured run"
  (define dir (make-temporary-file "burin-hl-~a" 'directory))
  (define path (build-path dir "hl.rkt"))

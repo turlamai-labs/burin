@@ -8,6 +8,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/) and
 
 ### Added
 
+- `M-x outline` lists the definitions in the current buffer in `*Outline*`, one
+  line per top-level `define`, `define-values`, `define-syntax(-rule)`,
+  `struct`, `module` or `class`, as `path:line: kind name`. The list follows the
+  same shape `open-at-point` reads, so a definition is one command away, and an
+  absolute path in a panel now resolves instead of being joined onto the root.
+  A file that stops reading keeps the definitions it had.
 - The project tree edits the project: `M-x tree-new-file`, `tree-new-directory`,
   `tree-rename` and `tree-delete` act on the row under point, with the row's own
   directory filled in as the prompt's starting point. A name that is taken is
