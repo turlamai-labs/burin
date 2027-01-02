@@ -4,6 +4,7 @@
 ;; is the baseline that makes code readable without a parser.
 
 (provide language-for-path
+         line-comment-prefix-for-path
          highlight-line)
 
 (require racket/list
@@ -23,8 +24,7 @@
      (dialect '("//") '(("/*" . "*/")) #t)]
     [else (dialect '("//") '(("/*" . "*/")) #t)]))
 
-(define (language-for-path path)
-  (define name (cond [(path? path) (path->string path)]
+(define (language-for-path path)  (define name (cond [(path? path) (path->string path)]
                      [(string? path) path]
                      [else #f]))
   (define ext (and name (regexp-match #rx"\\.([A-Za-z0-9+]+)$" name)))
@@ -49,6 +49,17 @@
        [(string=? suffix "rb") 'ruby]
        [(string=? suffix "mk") 'makefile]
        [else 'text])]))
+
+(define (line-comment-prefix-for-path path)
+  ;; The marker a line comment starts with, or #f for a language whose files
+  ;; have no line comments (plain text). The colouring table already knows this,
+  ;; so a second table would only be a chance for the two to disagree.
+  (define lang (language-for-path path))
+  (cond
+    [(eq? lang 'text) #f]
+    [else
+     (define marks (dialect-line-comments (dialect-for lang)))
+     (and (pair? marks) (car marks))]))
 
 ;; One table for every dialect. A lisp word that is also a C word costs nothing
 ;; to colour twice, and one list is far easier to keep honest than ten.

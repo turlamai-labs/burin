@@ -42,6 +42,7 @@
          "buffer.rkt"
          "commands.rkt"
          "completion.rkt"
+         "comment.rkt"
          ;; `git-status` is also a command name, so the function it calls is
          ;; imported under a different name.
          (rename-in "git.rkt" [git-status git-working-tree-status])
@@ -291,6 +292,9 @@
     ;; C-j breaks the line and indents the new one, which is the key people use
     ;; when they are writing a form rather than typing prose.
     (cons 'C-j 'newline-and-indent)
+    ;; M-; is the one comment key: it comments, or takes the comment back.
+    ;; The key is written out because `;` cannot be part of a symbol in Racket.
+    (cons (string->symbol "M-;") 'comment-dwim)
     (cons 'C-n 'next-line)
     (cons 'C-p 'previous-line)
     (cons 'C-d 'delete-char)
@@ -572,6 +576,84 @@
   (cond
     [(not (editor-lisp-buffer? ed)) (editor-echo ed "No indentation rule for this language")]
     [else (editor-indent-lines! ed 0 (buffer-line-count (buf ed)))]))
+
+;; ---- commenting ----
+;;
+;; One marker per language, taken from the colouring table so the two cannot
+;; disagree, and one column rule: the comment goes where the code starts. That is
+;; what keeps a commented block readable, since the shape of the indentation
+;; survives being commented out and coming back.
+
+(define (editor-comment-target ed)
+  ;; (values from to): the region's lines if there is one, else point's line.
+  (define b (buf ed))
+  (define r (buffer-region b))
+  (cond
+    [r (values (car (car r)) (car (cdr r)))]
+    [else (values (buffer-point-line b) (buffer-point-line b))]))
+
+(define (editor-lines b from to)
+  (for/list ([i (in-range from (add1 to))]) (buffer-line b i)))
+
+(define (editor-blank-line? line)
+  (for/and ([c (in-string line)]) (or (char=? c #\space) (char=? c #\tab))))
+
+(define (editor-commented? lines prefix)
+  ;; True when there is at least one line of code and every such line already
+  ;; starts with the marker, which is when the same key means "take it back".
+  (define code (filter-not editor-blank-line? lines))
+  (and (pair? code)
+       (for/and ([line (in-list code)])
+         (define at (leading-space-count line))
+         (define rest (substring line at))
+         (and (>= (string-length rest) (string-length prefix))
+              (string=? prefix (substring rest 0 (string-length prefix)))))))
+
+(define (editor-comment-apply! ed from to comment?)
+  ;; Rewrite a run of lines as one undo step, keeping point on the character it
+  ;; was on by shifting it as far as the line grew or shrank.
+  (define b (buf ed))
+  (define prefix (line-comment-prefix-for-path (buffer-path b)))
+  (cond
+    [(not prefix) (editor-echo ed "No comment syntax for this language")]
+    [else
+     (define lines (editor-lines b from to))
+     (define new (if comment? (comment-lines lines prefix) (uncomment-lines lines prefix)))
+     (cond
+       [(equal? new lines) (void)]
+       [else
+        (define at-point? (<= from (buffer-point-line b) to))
+        (define delta (if at-point?
+                          (- (string-length (list-ref new (- (buffer-point-line b) from)))
+                             (string-length (list-ref lines (- (buffer-point-line b) from))))
+                          0))
+        (buffer-group b 'comment
+          (lambda ()
+            (buffer-replace-region! b
+                                    (cons from 0)
+                                    (cons to (string-length (buffer-line b to)))
+                                    (string-join new "\n"))))
+        (when at-point?
+          (define line (buffer-line b (buffer-point-line b)))
+          (buffer-point-set! b (buffer-point-line b) (max 0 (min (string-length line)
+                                                                (+ (buffer-point-col b) delta)))))])]))
+
+(define-command comment-dwim (ed arg)
+  "Comment the region or the line, or take the comment back when it is all comments."
+  (define-values (from to) (editor-comment-target ed))
+  (define b (buf ed))
+  (define prefix (line-comment-prefix-for-path (buffer-path b)))
+  (cond
+    [(not prefix) (editor-echo ed "No comment syntax for this language")]
+    [else (editor-comment-apply! ed from to (not (editor-commented? (editor-lines b from to) prefix)))]))
+
+(define-command comment-region (ed arg) "Comment the region, or the line point is on."
+  (define-values (from to) (editor-comment-target ed))
+  (editor-comment-apply! ed from to #t))
+
+(define-command uncomment-region (ed arg) "Uncomment the region, or the line point is on."
+  (define-values (from to) (editor-comment-target ed))
+  (editor-comment-apply! ed from to #f))
 
 ;; ---- rewriting a region ----
 ;;
@@ -2041,6 +2123,7 @@
     narrow-to-region widen forward-word backward-word kill-word backward-kill-word
     forward-sexp backward-sexp kill-sexp backward-up-list
     indent-line newline-and-indent indent-region indent-buffer
+    comment-dwim comment-region uncomment-region
     upcase-region downcase-region capitalize-region sort-lines reverse-lines
     delete-duplicate-lines flush-lines keep-lines
     query-replace query-replace-yes query-replace-no query-replace-all query-replace-quit

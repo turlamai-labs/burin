@@ -418,6 +418,30 @@ The language comes from the buffer's path through `language-for-path`, the same
 function the colouring uses, so a `.rkt` file indents and a `.c` file does not
 pretend to.
 
+## Comments: the marker, and the column
+
+`M-;` is one key doing two things: it comments the region (or the line point is
+on) and, when everything in it is already commented, it takes the comments back.
+Both halves rest on one rule about columns: the marker goes where the line's code
+begins, not at column zero and not wherever the previous line's marker was. A
+block of nested code keeps its shape while it is commented out, which is the
+whole point of commenting code out temporarily.
+
+The marker itself comes from the colouring table — `;` for Racket and Lisp, `#`
+for Python and YAML, `//` for C and its relatives — through
+`line-comment-prefix-for-path`. A second table would only be a chance for the
+two to disagree, and a file whose language has no line comments (plain text) says
+`No comment syntax for this language` rather than inventing one.
+
+Uncommenting is the same walk backwards and tolerates what people actually type:
+a marker with no space after it comes off too, and a line that does not start
+with the marker is left alone rather than mangled.
+
+One Racket detail worth writing down: `M-;` cannot be spelled as a symbol literal
+because `;` starts a comment anywhere outside a string, so the key is built with
+`string->symbol`. The reader eats the rest of the line otherwise, which is a
+confusing way to learn that lesson.
+
 ## Git and external tools
 
 `M-x git-status` and `M-x git-diff-buffer` shell out to `git` and show the
