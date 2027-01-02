@@ -186,12 +186,13 @@
   ;; of typing undoes as one step.
   (define g (buffer-grp b))
   (cond
-    [(and g (eq? (car g) key))
-     ;; The first edit of the unit records the state before it; later edits
-     ;; inside the same unit do not.
+    [g
+     ;; Inside an undo unit the only snapshot that matters is the state before
+     ;; the unit's first edit. Later edits join it whatever key they carry —
+     ;; a delete followed by an insert is one change to the reader — and none of
+     ;; them may replace that first snapshot with a half-done state.
      (when (null? (cdr g))
-       (set-buffer-grp! b (cons key (list (buffer-snapshot b)))))]
-    [g (set-buffer-grp! b (cons key (list (buffer-snapshot b))))]
+       (set-buffer-grp! b (cons (car g) (list (buffer-snapshot b)))))]
     [else
      (define u (buffer-undo b))
      (set-buffer-undo! b (cons (buffer-snapshot b)

@@ -59,7 +59,8 @@
          "state.rkt"
          "terminal.rkt"
          "tree.rkt"
-         "outline.rkt")
+         "outline.rkt"
+         "text.rkt")
 
 (define (buf ed) (editor-current-buffer ed))
 
@@ -248,6 +249,9 @@
                       (cons 'b 'switch-buffer)
                       (cons 'k 'kill-buffer)
                       (cons 'u 'undo)
+                      ;; Case, on the keys Emacs has always used for it.
+                      (cons 'C-u 'upcase-region)
+                      (cons 'C-l 'downcase-region)
                       ;; Keyboard macros, in the keys Emacs has always used.
                       (cons 'lparen 'start-kbd-macro)
                       (cons 'rparen 'end-kbd-macro)
@@ -267,6 +271,11 @@
     (cons 'C-a 'beginning-of-line)    (cons 'C-e 'end-of-line)
     (cons 'C-b 'backward-char)
     (cons 'C-f 'forward-char)
+    ;; The word keys: M-f, M-b, M-d, and the backspace that eats a word.
+    (cons 'M-f 'forward-word)
+    (cons 'M-b 'backward-word)
+    (cons 'M-d 'kill-word)
+    (cons 'M-backspace 'backward-kill-word)
     (cons 'C-n 'next-line)
     (cons 'C-p 'previous-line)
     (cons 'C-d 'delete-char)
@@ -378,6 +387,157 @@
                      (buffer-insert! b (car p) (cdr p) text)))
      (editor-option-set! ed 'last-yank (cons start (string-length text)))
      (editor-option-set! ed 'yank-index index)]))
+
+;; ---- words ----
+;;
+;; M-f, M-b and M-d are the three keys a reader presses without thinking, and
+;; the rules of a word live in text.rkt so that a test can state them. What is
+;; here is only the translation between an index into the buffer's text and a
+;; point: the buffer joins its lines with newlines, so a word may end on the next
+;; line, which is what "M-d takes the word that continues below" means.
+
+(define (point-index b) (buffer-position->index b (buffer-point b)))
+
+(define (index-point! b index)
+  (define p (buffer-index->position b index))
+  (buffer-point-set! b (car p) (cdr p))
+  (void))
+
+(define (prefix-count arg) (if (and (integer? arg) (positive? arg)) arg 1))
+
+(define (word-index-forward b count)
+  (define text (buffer-text b))
+  (for/fold ([i (point-index b)]) ([_ (in-range count)])
+    (word-forward text i)))
+
+(define (word-index-backward b count)
+  (define text (buffer-text b))
+  (for/fold ([i (point-index b)]) ([_ (in-range count)])
+    (word-backward text i)))
+
+(define (point-word-forward! ed arg)
+  (define b (buf ed))
+  (index-point! b (word-index-forward b (prefix-count arg))))
+
+(define-command forward-word (ed arg) "Move past the end of the next word."
+  (point-word-forward! ed arg))
+
+(define-command backward-word (ed arg) "Move to the start of the previous word."
+  (define b (buf ed))
+  (index-point! b (word-index-backward b (prefix-count arg))))
+
+(define-command kill-word (ed arg) "Kill from point to the end of the next word."
+  (define b (buf ed))
+  (define from (point-index b))
+  (define to (word-index-forward b (prefix-count arg)))
+  (when (> to from)
+    (editor-kill! ed (buffer-text-range b from to))
+    (buffer-delete-region! b (buffer-index->position b from) (buffer-index->position b to))))
+
+(define-command backward-kill-word (ed arg) "Kill from point back to the start of the word."
+  (define b (buf ed))
+  (define from (word-index-backward b (prefix-count arg)))
+  (define to (point-index b))
+  (when (> to from)
+    (editor-kill! ed (buffer-text-range b from to))
+    (buffer-delete-region! b (buffer-index->position b from) (buffer-index->position b to))))
+
+;; ---- rewriting a region ----
+;;
+;; Case, order and lines are one shape of change: take the region's text, hand
+;; it to a function from text to text, put the answer back as one undo unit with
+;; point at the end of it. The region's own text is compared first, so a command
+;; that changes nothing leaves an empty undo step behind instead of one that
+;; looks like an edit.
+
+(define (region-indices b)
+  (define r (buffer-region b))
+  (and r (cons (buffer-position->index b (car r)) (buffer-position->index b (cdr r)))))
+
+(define (editor-rewrite-region! ed label f)
+  ;; -> the number of characters the region changed by, or #f without a region.
+  (define b (buf ed))
+  (define bounds (region-indices b))
+  (cond
+    [(not bounds) (editor-echo ed "No active region") #f]
+    [else
+     (define from (car bounds))
+     (define to (cdr bounds))
+     (define text (buffer-text-range b from to))
+     (define new (f text))
+     (cond
+       [(string=? text new) 0]
+       [else
+        (buffer-group b label
+                      (lambda ()
+                        (buffer-replace-region! b (buffer-index->position b from)
+                                                (buffer-index->position b to) new)))
+        (- (string-length new) (string-length text))])]))
+
+(define (region-lines-rewrite! ed label f)
+  ;; f : (listof string) (boolean) -> (listof string), on the region's lines.
+  (editor-rewrite-region!
+   ed label
+   (lambda (text)
+     (define-values (lines terminated?) (split-lines text))
+     (join-lines (f lines terminated?) terminated?))))
+
+(define (report-region-change! ed noun delta)
+  (cond
+    [(not delta) (void)]
+    [(zero? delta) (editor-echo ed (format "No change to the ~a" noun))]
+    [else (editor-echo ed (format "Rewrote the ~a" noun))]))
+
+(define-command upcase-region (ed arg) "Capitalise every letter of the region."
+  (report-region-change! ed "region" (editor-rewrite-region! ed 'upcase string-upcase)))
+
+(define-command downcase-region (ed arg) "Lowercase every letter of the region."
+  (report-region-change! ed "region" (editor-rewrite-region! ed 'downcase string-downcase)))
+
+(define-command capitalize-region (ed arg) "Capitalise the first letter of every word in the region."
+  (report-region-change! ed "region" (editor-rewrite-region! ed 'capitalize string-titlecase)))
+
+(define-command sort-lines (ed arg) "Sort the region's lines."
+  (report-region-change!
+   ed "lines"
+   (region-lines-rewrite! ed 'sort (lambda (lines terminated?)
+                                     (sort lines string<? #:key string-downcase)))))
+
+(define-command reverse-lines (ed arg) "Reverse the order of the region's lines."
+  (report-region-change!
+   ed "lines"
+   (region-lines-rewrite! ed 'reverse (lambda (lines terminated?) (reverse lines)))))
+
+(define-command delete-duplicate-lines (ed arg)
+  "Remove lines of the region that repeat an earlier one."
+  (report-region-change!
+   ed "lines"
+   (region-lines-rewrite! ed 'unique (lambda (lines terminated?) (remove-duplicates lines)))))
+
+;; Deleting lines by what they say is two commands with one rule: the region's
+;; lines are kept or dropped by whether they match, and the newline that ended
+;; the region survives the filter.
+(define (editor-filter-lines! ed prompt drop?)
+  (editor-minibuffer-start!
+   ed prompt
+   (lambda (ed pattern)
+     (define rx (with-handlers ([exn:fail? (lambda (e) #f)])
+                  (pregexp pattern)))
+     (cond
+       [(not rx) (editor-echo ed (format "Bad regexp: ~a" pattern))]
+       [else
+        (report-region-change!
+         ed "lines"
+         (region-lines-rewrite!
+          ed (if drop? 'flush 'keep)
+          (lambda (lines terminated?)
+            (filter (lambda (line) (eq? (regexp-match? rx line) (not drop?))) lines))))]))))
+
+(define-command flush-lines (ed arg) "Delete the region's lines that match a regexp."
+  (editor-filter-lines! ed "Flush lines matching: " #t))
+
+(define-command keep-lines (ed arg) "Delete the region's lines that do not match a regexp."
+  (editor-filter-lines! ed "Keep lines matching: " #f))
 
 ;; ---- git ----
 ;;
