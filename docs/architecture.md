@@ -224,6 +224,22 @@ therefore add a key without taking one away. The mode line shows each active
 minor mode's lighter, because a key that suddenly means something else has to be
 visible on screen.
 
+## What a plugin registers, it can lose
+
+The registry records an owner with every entry, and forgetting is by owner:
+`plugin-forget!` drops a package's commands from the command table, its major and
+minor modes from the mode registries, its functions from every hook they were on,
+and its slots from the panel list. That single operation is what reload, disable
+and enable are made of, and it is why a second activate cannot stack a second
+copy of anything.
+
+Forgetting cannot reach into state it does not own, so two callers meet it
+halfway. A buffer's minor-mode switch list may name a mode the registry no longer
+has, and `editor-keymaps` skips it, so a forgotten plugin leaves no key behind. A
+keymap may name a command that is gone, and `editor-run!` says `~a is not a
+command any more` instead of raising: a key outlives the plugin that gave it to
+you, and that is a message, not a crash.
+
 ## Panels from plugins
 A plugin does not draw; it registers a renderer with `(hash-ref ctx 'slot)` and
 the editor decides where text goes. `M-x show-panel <name>` renders into

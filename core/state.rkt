@@ -426,8 +426,12 @@
   (define major (hash-ref (editor-options ed) 'major-keymap #f))
   (define transient (hash-ref (editor-options ed) 'minor-keymaps '()))
   (define minor
+    ;; A mode the registry no longer has contributes nothing: a forgotten plugin
+    ;; must not leave its key behind in a buffer's switch list.
     (for/list ([m (in-list (hash-ref (editor-options ed) 'active-minor-modes '()))]
-               #:when (and (minor-mode? m) (minor-mode-keymap m)))
+               #:when (and (minor-mode? m)
+                           (minor-mode-keymap m)
+                           (find-minor-mode (minor-mode-name m))))
       (minor-mode-keymap m)))
   (append transient minor (if major (list major) '())))
 

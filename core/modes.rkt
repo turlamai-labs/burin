@@ -8,12 +8,14 @@
 
 (provide (struct-out major-mode)
          register-major-mode!
+         unregister-major-mode!
          find-major-mode
          all-major-modes
          mode-for-path
          fundamental-mode
          (struct-out minor-mode)
          register-minor-mode!
+         unregister-minor-mode!
          find-minor-mode
          all-minor-modes)
 
@@ -38,6 +40,11 @@
   (unless (hash-has-key? modes 'fundamental)
     (hash-set! modes 'fundamental fundamental-mode))
   m)
+
+(define (unregister-major-mode! name)
+  ;; Fundamental is the mode a buffer falls back to, so it never goes.
+  (unless (eq? name 'fundamental) (hash-remove! modes name))
+  (void))
 
 (void (register-major-mode! fundamental-mode))
 
@@ -75,6 +82,10 @@
 (define (register-minor-mode! m)
   (hash-set! minor-modes (minor-mode-name m) m)
   m)
+
+(define (unregister-minor-mode! name)
+  (hash-remove! minor-modes name)
+  (void))
 
 (define (find-minor-mode name) (hash-ref minor-modes name #f))
 (define (all-minor-modes) (sort (hash-values minor-modes) symbol<? #:key minor-mode-name))

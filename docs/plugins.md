@@ -247,6 +247,28 @@ sample plugin, and `M-x hello` proves the whole path end to end.
   The Extensions stage adds signature checking and the sandbox; until then a
   plugin is ordinary Racket code and is trusted like a package install.
 
+## Forgetting, reloading, turning off
+
+A registry that can only add cannot reload: the second activate would stack a
+second hook, a second slot, a second command. So every extension is recorded with
+its owner, and `plugin-forget!` takes them all back by that owner — its commands
+out of the command table, its modes out of the mode registries, its hooks out of
+every hook they were on, its slots out of the panel list. Nothing else moves.
+
+Three commands are built on it:
+
+| Command | Does |
+| --- | --- |
+| `M-x reload-plugin` | forget, then run the package again — a plugin author's loop |
+| `M-x disable-plugin` | forget, then mark it disabled with `disabled by request` |
+| `M-x enable-plugin` | mark it enabled and run it again |
+
+All three complete against the plugin names. Two consequences are worth stating
+because they are what makes this safe rather than clever: a key bound to a
+command whose plugin was just disabled says `~a is not a command any more`
+instead of raising, and a minor mode the registry no longer has contributes no
+keymap to a buffer — a forgotten plugin cannot leave a key behind.
+
 ## Settings
 
 One init file, `BURIN_INIT` or `(find-system-path 'pref-dir)/burin/init.rkt`,

@@ -9,6 +9,7 @@
 (provide (struct-out command)
          define-command
          register-command!
+         unregister-command!
          find-command
          all-commands
          command-exists?
@@ -32,6 +33,12 @@
 (define (register-command! c)
   (hash-set! command-table (command-name c) c)
   c)
+
+(define (unregister-command! name)
+  ;; Forgetting is what a plugin reload needs: the name goes, and a keymap that
+  ;; still binds it finds nothing rather than a stale closure.
+  (hash-remove! command-table name)
+  (void))
 
 (define-syntax-rule (define-command name (ed arg) doc body ...)
   (define name
