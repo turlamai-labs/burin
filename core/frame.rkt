@@ -152,6 +152,11 @@
   (define digits (digit-count (buffer-line-count b)))
   (define gutter (if numbers? (+ digits 1) 0))
   (define top (window-top win))
+  ;; What is on screen is the narrowed range, not the whole buffer: the rows are
+  ;; absolute line numbers, so a narrow range is a window onto part of them.
+  (define bounds (buffer-bounds b))
+  (define first-line (car bounds))
+  (define last-line (cdr bounds))
   (define cursor (buffer-point b))
   (define cur-line (car cursor))
   (define cur-col (cdr cursor))
@@ -160,7 +165,7 @@
     (define gy (+ y row))
     (define line (+ top row))
     (cond
-      [(< line (buffer-line-count b))
+      [(and (>= line first-line) (<= line last-line))
        (define raw (buffer-line b line))
        (when numbers?
          (define label (number->string (add1 line)))
@@ -188,11 +193,14 @@
   (define mode (let ([m (editor-option-ref ed 'major-mode #f)])
                  (if m (major-mode-label* m) "Fundamental")))
   (define mod (if (buffer-modified? b) " *" " -"))
+  ;; A narrowed buffer says so, because a reader who cannot see the rest of the
+  ;; file needs to know why.
+  (define narrow (if (buffer-narrow? b) " Narrow" ""))
   (define pos (format " ~a:~a " (add1 cur-line) (add1 cur-col)))
   ;; With several panes the active one is marked, because the cursor alone is
   ;; not enough when two panes show the same file.
   (define mark (if (eq? (length (editor-windows ed)) 1) " " (if active? "* " "  ")))
-  (define status (string-append mark name "  " mode mod " " (if (buffer-path b) (path->string (buffer-path b)) "[no file]") pos))
+  (define status (string-append mark name "  " mode mod narrow " " (if (buffer-path b) (path->string (buffer-path b)) "[no file]") pos))
   (define my (- (+ y h) 1))
   (screen-put-text! s my x status 'mode-line)
   (for ([cx (in-range (+ x (string-length status)) (+ x w))])

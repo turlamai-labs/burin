@@ -977,11 +977,54 @@
  (editor-key-string! ed "return")
  (check-true (string-contains? (editor-last-message ed) "Bad regexp")))
 
-;; ---- query replace ----
-
 (define (type-string! ed str)
+  ;; Type a line and accept it — the way a person drives the minibuffer.
   (for ([c (in-string str)]) (editor-key-string! ed (string c)))
   (editor-key-string! ed "return"))
+
+;; ---- narrowing ----
+
+(test-case
+ "C-x n n shows the region and keeps point inside it"
+ (define ed (new-ed "one\ntwo\nthree\nfour"))
+ (mark-region! ed (cons 1 0) (cons 2 5))
+ (keys! ed "C-x" "n" "n")
+ (define b (editor-current-buffer ed))
+ (check-equal? (buffer-bounds b) (cons 1 2))
+ (check-equal? (buffer-point-line b) 1)
+ (check-true (string-contains? (editor-last-message ed) "Narrowed to lines 2-3"))
+ ;; The whole file is still there; only the view and the point shrank.
+ (check-equal? (buffer-line-count b) 4)
+ (run-command ed 'beginning-of-buffer)
+ (check-equal? (buffer-point-line b) 1)
+ (run-command ed 'end-of-buffer)
+ (check-equal? (buffer-point-line b) 2)
+ ;; A line that is above the range is reachable by number, but not by point:
+ ;; the point lands on the first visible line instead of vanishing.
+ (keys! ed "M-g" "g")
+ (type-string! ed "1")
+ (check-equal? (buffer-point-line b) 1)
+ ;; Editing still writes to the real text at the real line.
+ (buffer-goto-line-end! b 2)
+ (keys! ed "a" "!" "escape")
+ (check-equal? (text ed) "one\ntwo\nthree!\nfour")
+ (keys! ed "C-x" "n" "w")
+ (check-false (buffer-narrow? b))
+ (check-equal? (editor-last-message ed) "Widened")
+ (check-equal? (buffer-bounds b) (cons 0 3)))
+
+(test-case
+ "narrowing without a region, and widening a wide buffer, are messages"
+ (define ed (new-ed "one\ntwo"))
+ (run-command ed 'narrow-to-region)
+ (check-equal? (editor-last-message ed) "No active region")
+ (run-command ed 'widen)
+ (check-equal? (editor-last-message ed) "Not narrowed")
+ ;; One line is a range, not an error.
+ (mark-region! ed (cons 1 0) (cons 1 3))
+ (run-command ed 'narrow-to-region)
+ (check-equal? (buffer-bounds (editor-current-buffer ed)) (cons 1 1))
+ (check-true (string-contains? (editor-last-message ed) "Narrowed to line 2-2")))
 
 (define (query-replace! ed from to)
   (run-command ed 'query-replace)

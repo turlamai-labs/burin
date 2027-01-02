@@ -8,6 +8,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/) and
 
 ### Added
 
+- Narrowing: `C-x n n` shows only the region, `C-x n w` widens again. The text
+  is not copied and not touched — point may not leave the range, the pane draws
+  only the range and ends at its own `~`, scrolling stays inside it, and the mode
+  line says `Narrow`. Editing inside a narrowed buffer writes to the real lines.
 - `M-%` query-replace: `y` replaces this match and finds the next, `n` keeps it
   and moves on, `!` takes this one and all the rest, `q` or ESC stops. The four
   answers are keys, not prompts followed by a return — a minor keymap answers
