@@ -1,4 +1,4 @@
-﻿#lang racket/base
+#lang racket/base
 ;; Words and lines, as text.
 ;;
 ;; Nothing here knows about a buffer, a point or a window: a command that moves
@@ -58,7 +58,7 @@
 ;; put the terminator back where it was, or a region that ended in a newline
 ;; ends up glued to the line below it.
 (define (split-lines text)
-  ;; -> (values (listof string) boolean?) 鈥?the lines, and whether the text
+  ;; -> (values (listof string) boolean?) : ?the lines, and whether the text
   ;; ended with a newline.
   (define n (string-length text))
   (define terminated? (and (> n 0) (char=? (string-ref text (sub1 n)) #\newline)))

@@ -60,6 +60,7 @@
          "terminal.rkt"
          "tree.rkt"
          "outline.rkt"
+         "sexp.rkt"
          "text.rkt")
 
 (define (buf ed) (editor-current-buffer ed))
@@ -281,6 +282,11 @@
     (cons 'M-b 'backward-word)
     (cons 'M-d 'kill-word)
     (cons 'M-backspace 'backward-kill-word)
+    ;; Balanced forms: the four keys anyone editing Lisp reaches for.
+    (cons 'C-M-f 'forward-sexp)
+    (cons 'C-M-b 'backward-sexp)
+    (cons 'C-M-k 'kill-sexp)
+    (cons 'C-M-u 'backward-up-list)
     (cons 'C-n 'next-line)
     (cons 'C-p 'previous-line)
     (cons 'C-d 'delete-char)
@@ -458,6 +464,44 @@
   (when (> to from)
     (editor-kill! ed (buffer-text-range b from to))
     (buffer-delete-region! b (buffer-index->position b from) (buffer-index->position b to))))
+
+;; ---- balanced forms ----
+;;
+;; The scanner in sexp.rkt knows what a bracket is worth; these are the keys that
+;; use it. Keeping point and the pane honest is the same three lines every time:
+;; move the index, then let the existing visibility code catch up.
+
+(define (sexp-index-forward b count)
+  (define text (buffer-text b))
+  (for/fold ([i (point-index b)]) ([_ (in-range count)])
+    (sexp-forward text i)))
+
+(define-command forward-sexp (ed arg) "Move past the end of the next balanced form."
+  (define b (buf ed))
+  (index-point! b (sexp-index-forward b (prefix-count arg))))
+
+(define-command backward-sexp (ed arg) "Move to the start of the previous balanced form."
+  (define b (buf ed))
+  (define text (buffer-text b))
+  (define i (for/fold ([i (point-index b)]) ([_ (in-range (prefix-count arg))])
+              (sexp-backward text i)))
+  (index-point! b i))
+
+(define-command kill-sexp (ed arg) "Kill from point past the next balanced form."
+  (define b (buf ed))
+  (define text (buffer-text b))
+  (define from (skip-blanks text (point-index b)))
+  (define to (sexp-index-forward b (prefix-count arg)))
+  (when (> to from)
+    (editor-kill! ed (buffer-text-range b from to))
+    (buffer-delete-region! b (buffer-index->position b from) (buffer-index->position b to))))
+
+(define-command backward-up-list (ed arg) "Move to the bracket that opens the list point is in."
+  (define b (buf ed))
+  (define start (enclosing-list-start (buffer-text b) (point-index b)))
+  (cond
+    [start (index-point! b start)]
+    [else (editor-echo ed "Not inside a list")]))
 
 ;; ---- rewriting a region ----
 ;;
@@ -1925,6 +1969,7 @@
     delete-window delete-other-windows
     search replace execute-command describe-command toggle-line-numbers save-and-quit
     narrow-to-region widen forward-word backward-word kill-word backward-kill-word
+    forward-sexp backward-sexp kill-sexp backward-up-list
     upcase-region downcase-region capitalize-region sort-lines reverse-lines
     delete-duplicate-lines flush-lines keep-lines
     query-replace query-replace-yes query-replace-no query-replace-all query-replace-quit

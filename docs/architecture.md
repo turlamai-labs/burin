@@ -360,6 +360,42 @@ function from text to text, put the answer back. Three details are deliberate:
 - The region's text is compared before and after, and an unchanged rewrite says
   "No change to the region" instead of leaving an undo step that looks like work.
 
+## Balanced forms, read the way the reader reads them
+
+`C-M-f`, `C-M-b`, `C-M-k` and `C-M-u` need to know what a bracket is worth, and
+a bracket is worth nothing on its own: a `(` after `#\` is a character, a `)`
+inside a string is a parenthesis in a string, and `;` ends the line it is on.
+Emacs answers this with a syntax table per mode. This editor has no syntax
+tables yet, so the answer lives in `core/sexp.rkt`: one scanner over a string,
+knowing strings with `\` escapes, `;` line comments, nested `#| |#`, `#;` datum
+comments, character literals, and reader prefixes (`'`, `` ` ``, `,`, `,@`, `#'`).
+
+Only two questions are asked of it, and they are not symmetric:
+
+- Forwards is a straight read: at each construct, jump to its end. `sexp-forward`
+  returns the index just past the next form. A `#;` in front of a form hides it,
+  so `#;#| (a) |# (b)` has no form at all: the block comment is skipped, the
+  `#;` hides `(b)`, and the answer is the end of the text.
+- Backwards cannot be done by scanning left, because a closing `)` gives no clue
+  whether it closes a list or sits inside a string, and an escaped quote looks
+  like the start of one. So `sexp-backward` first reads the text forwards once
+  and remembers two things: which bracket closes which, and where each string
+  starts. Then going back is a lookup plus a walk over one atom. The pass is
+  linear over buffer text, which is small; being wrong near a string is what
+  would be expensive.
+
+Two smaller decisions follow from what Emacs does, and are pinned by tests:
+
+- At the end of a list, `C-M-b` goes to the list's opening bracket, not to the
+  last atom inside it. Standing on the opening bracket, the next `C-M-b` goes to
+  the atom before it, and then to its bracket.
+- `C-M-u` (`backward-up-list`) uses the same index to find the innermost opening
+  bracket that still contains point. At top level it says `Not inside a list`
+  rather than jumping somewhere arbitrary.
+
+`kill-sexp` skips blank space and comments first, so `C-M-k` on a line of its own
+takes the form below it, and the whole kill is one undo step.
+
 ## Git and external tools
 
 `M-x git-status` and `M-x git-diff-buffer` shell out to `git` and show the

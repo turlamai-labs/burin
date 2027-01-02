@@ -1,4 +1,4 @@
-﻿#lang racket/base
+#lang racket/base
 ;; The shape of a Racket file: what it defines, in the order it defines it.
 ;;
 ;; This is the reader's view, not an expander's: one `read-syntax` per datum is
@@ -52,7 +52,7 @@
 
 (define (blank-lang text)
   ;; `read-syntax` reads a whole file as one module when it meets `#lang`, so the
-  ;; directive is blanked out first 鈥?same characters, same line numbers 鈥?and
+  ;; directive is blanked out first , ?same characters, same line numbers , ?and
   ;; the forms after it are read one at a time, which is what an outline needs.
   (define m (regexp-match #rx"^(#(?:lang|!)[^\r\n]*)" text))
   (cond

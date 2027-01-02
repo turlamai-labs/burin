@@ -8,6 +8,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/) and
 
 ### Added
 
+- Balanced forms: `C-M-f` and `C-M-b` walk form by form, `C-M-k` kills one, and
+  `C-M-u` goes to the bracket that opens the list point is in. A bracket counts
+  only when the reader would count it — never inside a string, a `;` or `#| |#`
+  comment, a `#;`-hidden form, or as the second character of `#\(` — and a reader
+  prefix (`'`, `` ` ``, `,`, `,@`, `#'`) travels with the form it prefixes. Going
+  back reads the text forwards once and remembers which bracket closes which,
+  because a `)` alone cannot tell you whether it is in a string. `C-M-k` skips
+  blank space first and the whole kill is one undo step.
 - Narrowing: `C-x n n` shows only the region, `C-x n w` widens again. The text
   is not copied and not touched — point may not leave the range, the pane draws
   only the range and ends at its own `~`, scrolling stays inside it, and the mode
