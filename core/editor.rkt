@@ -1058,6 +1058,9 @@
            [(string? drawn) drawn]
            [(list? drawn) (string-join (map (lambda (l) (if (string? l) l (format "~a" l))) drawn) "\n")]
            [else (format "~a" drawn)])))
+     ;; A panel's lines are read by `open-at-point`, so the root it resolves
+     ;; against is the project's: a panel may say "core/one.rkt:12: ...".
+     (editor-option-set! ed 'search-root (project-root))
      (define existing (findf (lambda (w) (string=? (buffer-name (window-buffer w)) (panel-buffer-name name)))
                              (editor-windows ed)))
      (cond
@@ -1719,6 +1722,10 @@
   (set-search-commands! (lambda (ed) (run-command ed 'search))
                         (lambda (ed) (run-command ed 'search-backward)))
   (editor-hook-add! ed 'after-init void)
+  ;; What only the editor can answer, offered to plugins by name. Installed with
+  ;; the editor, so a plugin never reaches into it.
+  (plugin-services (hasheq 'project-root (lambda (ed) (project-root))
+                           'show-panel (lambda (ed name) (editor-draw-panel! ed name))))
   (editor-echo ed "")
   ed)
 

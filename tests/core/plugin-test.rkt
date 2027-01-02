@@ -3,10 +3,13 @@
 ;; failure path. No plugin package is installed; the fixtures stand in for one.
 
 (require rackunit
+         racket/file
          racket/runtime-path
          racket/string
          "../../core/commands.rkt"
-         "../../core/plugin.rkt")
+         "../../core/plugin.rkt"
+         "../../core/state.rkt"
+         "../../core/buffer.rkt")
 
 (define-runtime-path here "data")
 
@@ -138,5 +141,70 @@
  (check-equal? (length (plugin-slots)) 1)
  (fresh!)
  (check-equal? (plugin-slots) '()))
+
+;; ---- what only the editor can answer ----
+;;
+;; The context hash carries three ways to point at things. They are ordinary
+;; function calls, so they can be tested against an editor built by hand.
+
+(define (ctx-hash path #:permissions [perms '(buffer-read)])
+  (register-plugin!
+   (manifest-from-info
+    (hasheq 'name "ctx"
+            'version "0.1"
+            'api 1
+            'permissions perms
+            'extensions '((command . ctx-ask))
+            'entry (build-path here "plugin-ctx.rkt"))))
+  (plugin-activate! "ctx")
+  (find-command 'ctx-ask))
+
+(define (ask path #:permissions [perms '(buffer-read)])
+  (define c (ctx-hash path #:permissions perms))
+  ;; The fixture asks all three questions at once, so the two editor services
+  ;; are installed here even when only the path is under test.
+  (parameterize ([plugin-services
+                  (hasheq 'project-root (lambda (ed) 'root)
+                          'show-panel (lambda (ed name) 'shown))])
+    ((command-proc c) (make-editor (make-buffer "text" #:path path)) 1)))
+
+(test-case
+ "buffer-path answers where the text came from, and #f when there is no file"
+ (fresh!)
+ (define path (build-path (make-temporary-file "burin-ctx-~a" 'directory) "one.rkt"))
+ (check-equal? (hash-ref (ask path) 'path) (path->complete-path path))
+ (fresh!)
+ (check-false (hash-ref (ask #f) 'path)))
+
+(test-case
+ "buffer-path is behind the buffer-read permission"
+ (fresh!)
+ (check-exn exn:fail? (lambda () (ask #f #:permissions '()))))
+
+(test-case
+ "a service the editor did not install is an error that names it"
+ (fresh!)
+ (parameterize ([plugin-services (hasheq)])
+   (define c (ctx-hash #f))
+   (define e (with-handlers ([exn:fail? values])
+               ((command-proc c) (make-editor (make-buffer "")) 1)
+               #f))
+   (check-true (exn? e))
+   (check-true (string-contains? (exn-message e) "project-root"))))
+
+(test-case
+ "the editor's services are what the plugin talks to"
+ (fresh!)
+ (define asked '())
+ (define c (ctx-hash #f))
+ (parameterize ([plugin-services
+                 (hasheq 'project-root (lambda (ed) 'the-project-root)
+                         'show-panel (lambda (ed name) (set! asked (cons name asked)) 'shown))])
+   (define answer ((command-proc c) (make-editor (make-buffer "")) 1))
+   (check-equal? (hash-ref answer 'root) 'the-project-root)
+   (check-equal? (hash-ref answer 'panel) 'shown)
+   (check-equal? asked '(demo))))
+
+
 
 

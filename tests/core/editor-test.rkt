@@ -14,12 +14,15 @@
          "../../core/editor.rkt"
          "../../core/frame.rkt"
          "../../core/git.rkt"
+         "../../core/plugin-loader.rkt"
          "../../core/keys.rkt"
          "../../core/plugin.rkt"
          "../../core/session.rkt"
          "../../core/state.rkt"
          "../../core/terminal.rkt"
          "../../core/tree.rkt")
+
+(define-runtime-path repo-root "../..")
 
 (define (new-ed [text ""])
   (make-burin-editor (make-buffer text #:name "test")))
@@ -667,6 +670,38 @@
  (reset-plugins!))
 
 (test-case
+ "the task-list plugin paints a navigable panel using only the public API"
+ ;; The sample plugin asks the editor for the buffer's path and the project root,
+;; paints a slot, and registers a command that shows that panel. Nothing here is
+ ;; a special case in the editor: it is the same path a third-party package takes.
+ (reset-plugins!)
+ (define dir (make-temporary-file "burin-plugin-~a" 'directory))
+ (make-directory* (build-path dir ".git"))
+ (define file (build-path dir "one.rkt"))
+ (call-with-output-file file #:exists 'truncate
+   (lambda (out) (display "#lang racket/base\n(define x 1) ; TODO name this better\n" out)))
+ (parameterize ([current-directory dir])
+   (define plugins-dir (build-path repo-root "plugins"))
+   (discover-plugins! (list (path->string plugins-dir)))
+   (plugin-activate! "task-list")
+   (define ed (new-ed "code"))
+   (editor-open-file! ed file)
+   (run-command ed 'tasks)
+   (check-equal? (editor-last-message ed) "Panel tasks")
+   (define panel-win (findf (lambda (w) (string=? (buffer-name (window-buffer w)) "*Panel: tasks*"))
+                           (editor-windows ed)))
+   (check-true (and panel-win #t))
+   (check-true (string-contains? (buffer-text (window-buffer panel-win)) "one.rkt:2: TODO"))
+   ;; The panel's lines are the shape open-at-point follows, and the editor set
+   ;; the root when it painted the panel, so following one works.
+   (set-editor-cur-window! ed panel-win)
+   (buffer-point-set! (window-buffer panel-win) 0 0)
+   (run-command ed 'open-at-point)
+   (check-equal? (buffer-name (editor-current-buffer ed)) "one.rkt")
+   (check-equal? (buffer-point-line (editor-current-buffer ed)) 1))
+ (reset-plugins!))
+
+(test-case
  "M-x compile runs the build, keeps its output, and M-g n walks what it named"
  (define dir (make-temporary-file "burin-compile-~a" 'directory))
  (define target (build-path dir "broken.rkt"))
@@ -827,6 +862,8 @@
  ;; A count of one is not mentioned, because there is nothing to mention.
  (run-command ed 'call-last-kbd-macro)
  (check-equal? (editor-last-message ed) "Ran 1 key"))
+
+
 
 
 

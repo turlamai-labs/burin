@@ -41,6 +41,7 @@
          plugin-register-slot!
          plugin-slots
          plugin-slot-renderer
+         plugin-services
          reset-plugins!)
 
 (require racket/hash
@@ -82,7 +83,7 @@
   ;; One id per point. A second registration replaces the first, which is what
   ;; re-evaluation in the REPL should do, and what a plugin reload relies on.
   (unless (known-point? point)
-    (raise-arguments-error 'register-extension! "unknown extension point" 'point point))
+    (raise-arguments-error 'register-extension! "unknown extension point" "point" point))
   (define table (hash-ref! registry point make-hash))
   (hash-set! table id (cons owner value))
   ;; A command or a mode extension is live the moment it is registered: the
@@ -114,7 +115,7 @@
   (unless (hash? info) (raise-argument-error 'manifest-from-info "hash?" info))
   (define (need key)
     (or (hash-ref info key #f)
-        (raise-arguments-error 'manifest-from-info "missing manifest key" 'key key)))
+        (raise-arguments-error 'manifest-from-info "missing manifest key" "key" key)))
   (manifest (need 'name)
             (need 'version)
             (need 'api)
@@ -137,12 +138,12 @@
 
 (define (check-permission! m permission)
   (unless (hash-has-key? permissions permission)
-    (raise-arguments-error 'check-permission! "unknown permission" 'permission permission))
+    (raise-arguments-error 'check-permission! "unknown permission" "permission" permission))
   (unless (plugin-permitted? m permission)
     (raise-arguments-error 'check-permission!
                            "plugin did not declare this permission"
-                           'plugin (manifest-name m)
-                           'permission permission))
+                           "plugin" (manifest-name m)
+                           "permission" permission))
   #t)
 
 ;; ---- loading ----
@@ -174,9 +175,9 @@
 
 (define (plugin-register-slot! owner name renderer)
   (unless (symbol? name)
-    (raise-arguments-error 'slot! "a slot name is a symbol" 'name name))
+    (raise-arguments-error 'slot! "a slot name is a symbol" "name" name))
   (unless (procedure? renderer)
-    (raise-arguments-error 'slot! "a slot renderer is a procedure of the editor" 'name name))
+    (raise-arguments-error 'slot! "a slot renderer is a procedure of the editor" "name" name))
   (register-extension! 'ui-slot name owner renderer))
 
 (define (slot-table) (hash-ref registry 'ui-slot make-hash))
@@ -208,7 +209,7 @@
 (define (register-plugin! m)
   (define name (manifest-name m))
   (when (plugin-find name)
-    (raise-arguments-error 'register-plugin! "a plugin with this name is already registered" 'name name))
+    (raise-arguments-error 'register-plugin! "a plugin with this name is already registered" "name" name))
   (cond
     [(not (= (manifest-api m) current-plugin-api))
      (define p (plugin m 'disabled
@@ -246,7 +247,7 @@
   ;; register-extension!, so the registry knows the owner and can name it later.
   (define p (plugin-find name))
   (cond
-    [(not p) (raise-arguments-error 'plugin-activate! "no such plugin" 'name name)]
+    [(not p) (raise-arguments-error 'plugin-activate! "no such plugin" "name" name)]
     [(not (eq? (plugin-state p) 'enabled)) p]
     [else
      (define m (plugin-manifest p))
@@ -300,10 +301,27 @@
   (command-activate-hook #f)
   (set! load-errors '()))
 
+;; ---- editor services ----
+;;
+;; A few things a plugin needs cannot be answered from the registry: where the
+;; project starts, and where a panel goes. Asking the editor is the honest way to
+;; get them, and the editor is what installs the answers — a parameter, because
+;; this module must not require the editor that requires it. A service the editor
+;; did not install is an error with a name, not a silent #f.
+
+(define plugin-services (make-parameter (hasheq)))
+
+(define (service who key)
+  (define found (hash-ref (plugin-services) key #f))
+  (unless found
+    (error 'plugin "~a asked for the ~a service, which this editor does not offer" who key))
+  found)
+
 ;; The context a plugin receives. It is deliberately small: the constructors it
 ;; needs to build an extension, registration, a permission check and one way to
 ;; report. A plugin therefore requires nothing from the editor's internals — it
-;; talks to this hash, which is the versioned API.
+;; talks to this hash, which is the versioned API. New keys are additive: a
+;; plugin written against API 1 keeps working when one appears.
 (define (make-context m)
   (hasheq 'api current-plugin-api
           'name (manifest-name m)
@@ -323,8 +341,14 @@
           'buffer-names (lambda (ed)
                           (check-permission! m 'buffer-read)
                           (map buffer-name (editor-buffers ed)))
+          ;; Where the text came from, so a plugin can point at it. A buffer with
+          ;; no file answers #f, which is the truth.
+          'buffer-path (lambda (ed)
+                         (check-permission! m 'buffer-read)
+                         (buffer-path (editor-current-buffer ed)))
+          'project-root (lambda (ed) ((service (manifest-name m) 'project-root) ed))
+          'show-panel (lambda (ed name) ((service (manifest-name m) 'show-panel) ed name))
           'echo (lambda (ed text) (editor-echo ed text))
           'permitted? (lambda (perm) (plugin-permitted? m perm))
           'require-permission! (lambda (perm) (check-permission! m perm))))
-
 
