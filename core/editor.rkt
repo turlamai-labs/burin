@@ -2211,6 +2211,7 @@
     [(ex) ex-command-names]
     [(panel) (map (lambda (s) (symbol->string (car s))) (plugin-slots))]
     [(mode) (map (lambda (m) (symbol->string (minor-mode-name m))) (all-minor-modes))]
+    [(plugin) (plugin-names)]
     [(compile shell) (editor-option-ref ed 'run-history '())]
     [else '()]))
 
@@ -2305,8 +2306,7 @@
 (define-command plugin-list (ed arg) "List the installed plugins and their state."
   (editor-show-buffer! ed "*Plugins*" (plugin-list-text)))
 
-(define-command describe-plugin (ed arg) "Describe one plugin: permissions and extensions."
-  (editor-minibuffer-start!
+(define-command describe-plugin (ed arg) "Describe one plugin: permissions and extensions."  (editor-minibuffer-start!
    ed "Describe plugin: "
    (lambda (ed text)
      (define p (plugin-find text))
@@ -2324,6 +2324,62 @@
                              (if (null? (manifest-extensions m)) "nothing"
                                  (string-join (map extension-label (manifest-extensions m)) " "))))]))
    'read ""))
+
+;; Reload, disable, enable: what a plugin author needs while writing one, and
+;; what a user needs when one of them misbehaves. All three go through the same
+;; registry: forget by owner, then run again.
+
+(define-command reload-plugin (ed arg) "Reread a plugin and run it again."
+  (cond
+    [(null? (plugin-names)) (editor-echo ed "No plugin is installed")]
+    [else
+     (editor-minibuffer-start!
+      ed "Reload plugin: "
+      (lambda (ed text)
+        (unless (string=? text "")
+          (cond
+            [(plugin-find text)
+             (plugin-reload! text)
+             (define p (plugin-find text))
+             (editor-echo ed (if (eq? (plugin-state p) 'active)
+                                 (format "Reloaded ~a" text)
+                                 (format "~a: ~a" text (plugin-reason p))))]
+            [else (editor-echo ed (format "No plugin named ~a" text))])))
+      'plugin "")]))
+
+(define-command disable-plugin (ed arg) "Forget what a plugin registered and turn it off."
+  (cond
+    [(null? (plugin-names)) (editor-echo ed "No plugin is installed")]
+    [else
+     (editor-minibuffer-start!
+      ed "Disable plugin: "
+      (lambda (ed text)
+        (unless (string=? text "")
+          (cond
+            [(plugin-find text)
+             (plugin-forget! text)
+             (plugin-disable! text "disabled by request")
+             (editor-echo ed (format "~a disabled" text))]
+            [else (editor-echo ed (format "No plugin named ~a" text))])))
+      'plugin "")]))
+
+(define-command enable-plugin (ed arg) "Turn a disabled plugin back on."
+  (cond
+    [(null? (plugin-names)) (editor-echo ed "No plugin is installed")]
+    [else
+     (editor-minibuffer-start!
+      ed "Enable plugin: "
+      (lambda (ed text)
+        (unless (string=? text "")
+          (cond
+            [(plugin-find text)
+             (plugin-enable! text)
+             (define p (plugin-find text))
+             (editor-echo ed (if (eq? (plugin-state p) 'active)
+                                 (format "~a enabled" text)
+                                 (format "~a: ~a" text (plugin-reason p))))]
+            [else (editor-echo ed (format "No plugin named ~a" text))])))
+      'plugin "")]))
 
 (define-command toggle-line-numbers (ed arg) "Show or hide line numbers."
   (editor-option-set! ed 'line-numbers? (not (editor-option-ref ed 'line-numbers? #f))))
@@ -2360,6 +2416,7 @@
     search-backward goto-line beginning-of-buffer end-of-buffer
     project-search next-error previous-error
     plugin-list describe-plugin
+    reload-plugin disable-plugin enable-plugin
     toggle-minor-mode minor-modes))
 
 ;; ---------------- ex commands ----------------
@@ -2393,8 +2450,13 @@
   (cons global-keymap (editor-keymaps ed)))
 
 (define (editor-run! ed name)
+  ;; A key can outlive the command it was bound to: a plugin that owned the
+  ;; command was disabled, and the keymap that still names it is the one the
+  ;; user pressed. That is a message, not an exception.
   (set-editor-last-cmd! ed name)
-  (run-command ed name))
+  (cond
+    [(command-exists? name) (run-command ed name)]
+    [else (editor-echo ed (format "~a is not a command any more" name))]))
 
 ;; ---------------- keyboard macros ----------------
 ;;

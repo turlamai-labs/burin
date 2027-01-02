@@ -8,6 +8,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/) and
 
 ### Added
 
+- Plugins can be reloaded and turned off. Every extension is recorded with its
+  owner, so `plugin-forget!` takes a package's commands, modes, hooks and slots
+  back without touching anyone else's, and `M-x reload-plugin`,
+  `M-x disable-plugin` and `M-x enable-plugin` are built on it. A key bound to a
+  command whose plugin was just disabled says so instead of raising.
 - Minor modes, which is the shape most plugin features take: a switch you turn on
   in a buffer, with its own keymap and its own word on the mode line. A plugin
   offers one with `(minor-mode name label keymap)` and builds the keymap with

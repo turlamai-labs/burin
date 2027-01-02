@@ -1,4 +1,4 @@
-﻿#lang racket/base
+#lang racket/base
 ;; Plugin loader tests: the whitelist, the schema version, permissions and the
 ;; failure path. No plugin package is installed; the fixtures stand in for one.
 
@@ -355,3 +355,64 @@
  (check-equal? (extension-ref 'minor-mode 'fixture-mode) m)
  ;; The mode registry is global, like the command table: it is what M-x offers.
  (check-true (for/or ([x (in-list (all-minor-modes))]) (eq? (minor-mode-name x) 'fixture-mode))))
+
+;; ---- forgetting ----
+;;
+;; A registry that can only add cannot reload: the second activate would stack a
+;; second hook, a second command, a second slot. Forgetting is by owner, and it
+;; is what reload, disable and enable are built on.
+
+(test-case
+ "reloading a plugin forgets what it registered and registers it once again"
+ (fresh!)
+ (define-values (log services) (fake-writes))
+ (hook-fixture "a" "plugin-hook-a.rkt" 'before-save)
+ (plugin-activate! "a")
+ (define ed (make-editor (make-buffer "")))
+ (parameterize ([plugin-services services])
+   (plugin-run-hook! ed 'before-save (make-buffer "")))
+ (check-equal? (log) '("A"))
+ ;; Reload twice: the hook must not stack, or a save would run the same plugin
+ ;; twice for ever after.
+ (plugin-reload! "a")
+ (plugin-reload! "a")
+ (parameterize ([plugin-services services])
+   (plugin-run-hook! ed 'before-save (make-buffer "")))
+ (check-equal? (log) '("A" "A"))   ; one run per fire, not two
+ (check-true (plugin-active? "a")))
+
+(test-case
+ "forgetting a plugin takes its command away, and only its own"
+ (fresh!)
+ (register-plugin! (manifest-from-info (manifest-hash #:name "good")))
+ (register-plugin!
+  (manifest-from-info
+   (hasheq 'name "minor"
+           'version "0.1"
+           'api 1
+           'permissions '()
+           'extensions '((command . fixture-beep) (minor-mode . fixture-mode))
+           'entry (build-path here "plugin-minor.rkt"))))
+ (plugin-activate! "good")
+ (plugin-activate! "minor")
+ (check-true (command-exists? 'plugin-greet))
+ (check-true (command-exists? 'fixture-beep))
+ (plugin-forget! "minor")
+ (check-false (command-exists? 'fixture-beep))
+ (check-false (find-minor-mode 'fixture-mode))
+ ;; The other plugin's command is not this plugin's to lose.
+ (check-true (command-exists? 'plugin-greet))
+ (check-equal? (commands-by-owner "minor") '()))
+
+(test-case
+ "a disabled plugin can be enabled again, and says why when it cannot"
+ (fresh!)
+ (hook-fixture "a" "plugin-hook-a.rkt" 'before-save)
+ (plugin-activate! "a")
+ (plugin-forget! "a")
+ (plugin-disable! "a" "disabled by request")
+ (check-false (plugin-enabled? "a"))
+ (check-false (plugin-active? "a"))
+ (plugin-enable! "a")
+ (check-true (plugin-active? "a"))
+ (check-equal? (plugin-hooks) '(before-save)))

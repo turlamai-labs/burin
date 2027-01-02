@@ -16,6 +16,7 @@
          "../../core/git.rkt"
          "../../core/plugin-loader.rkt"
          "../../core/keys.rkt"
+         "../../core/modes.rkt"
          "../../core/plugin.rkt"
          "../../core/session.rkt"
          "../../core/state.rkt"
@@ -1486,4 +1487,41 @@
  (keys! ed "C-c" "w")
  (check-equal? (editor-last-message ed) "Word count off")
  (check-equal? (text ed) "one two three\nfour")
+ (reset-plugins!))
+
+(test-case
+ "reload-plugin, disable-plugin and enable-plugin move a plugin's extensions with it"
+ ;; What a plugin author needs while writing one, and what a user needs when one
+ ;; misbehaves: the registry forgets by owner, so the same package can be run
+ ;; again without its commands stacking up.
+ (reset-plugins!)
+ (define plugins-dir (build-path repo-root "plugins"))
+ (discover-plugins! (list (path->string plugins-dir)))
+ (plugin-activate! "word-count")
+ (define ed (new-ed "a b"))
+ (editor-toggle-minor-mode! ed 'word-count-mode)
+ (keys! ed "C-c" "w")
+ (check-equal? (editor-last-message ed) "2 words, 1 line")
+ ;; Reload: the prompt completes against plugin names, and the key still means
+ ;; what it did a moment ago.
+ (run-command ed 'reload-plugin)
+ (keys! ed "w" "tab" "return")
+ (check-equal? (editor-last-message ed) "Reloaded word-count")
+ (check-true (command-exists? 'word-count))
+ (keys! ed "C-c" "w")
+ (check-equal? (editor-last-message ed) "2 words, 1 line")
+ ;; Disabled: the command and the mode are gone, so the key means nothing.
+ (run-command ed 'disable-plugin)
+ (keys! ed "w" "tab" "return")
+ (check-equal? (editor-last-message ed) "word-count disabled")
+ (check-false (command-exists? 'word-count))
+ (check-false (find-minor-mode 'word-count-mode))
+ (keys! ed "C-c" "w")
+ (check-equal? (editor-last-message ed) "word-count disabled")
+ ;; Enabled: back, without the user having to turn the mode on again.
+ (run-command ed 'enable-plugin)
+ (keys! ed "w" "tab" "return")
+ (check-equal? (editor-last-message ed) "word-count enabled")
+ (keys! ed "C-c" "w")
+ (check-equal? (editor-last-message ed) "2 words, 1 line")
  (reset-plugins!))

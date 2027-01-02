@@ -30,6 +30,10 @@
          plugin-deactivate!
          plugin-ensure-active!
          plugin-disable!
+         plugin-enable!
+         plugin-forget!
+         plugin-reload!
+         plugin-names
          plugin-enabled?
          plugin-for-extension
          plugin-owning
@@ -296,6 +300,57 @@
   (define p (plugin-find name))
   (when (and p (eq? (plugin-state p) 'active))
     (set-plugin-state! p 'enabled)))
+
+(define (plugin-names)
+  (map (lambda (p) (manifest-name (plugin-manifest p))) (plugins)))
+
+(define (plugin-enable! name)
+  ;; The way back from a disable: the record is kept either way, because the
+  ;; reason it was disabled is what the user needs to see before retrying.
+  (define p (plugin-find name))
+  (cond
+    [(not p) (raise-arguments-error 'plugin-enable! "no such plugin" "name" name)]
+    [else
+     (set-plugin-state! p 'enabled)
+     (set-plugin-reason! p #f)
+     (plugin-activate! name)
+     p]))
+
+(define (plugin-forget! name)
+  ;; What a plugin registered goes with it. A registry that can only add is a
+  ;; registry that cannot reload: the second activate would stack a second hook,
+  ;; a second slot, a second command. So forgetting is by owner, and it is what
+  ;; deactivate and reload are built on.
+  (define p (plugin-find name))
+  (when p
+    (for ([c (in-list (commands-by-owner name))])
+      (unregister-command! (command-name c)))
+    (for ([(point table) (in-hash registry)])
+      (for ([id (in-list (for/list ([(id entry) (in-hash table)]
+                                    #:when (eq? (car entry) name))
+                           id))])
+        (case point
+          [(mode) (unregister-major-mode! id)]
+          [(minor-mode) (unregister-minor-mode! id)]
+          [else (void)])
+        (hash-remove! table id)))
+    (for ([(hook entries) (in-hash hooks-table)])
+      (hash-set! hooks-table hook (filter (lambda (e) (not (eq? (car e) name))) entries)))
+    (when (eq? (plugin-state p) 'active) (set-plugin-state! p 'enabled))
+    #t))
+
+(define (plugin-reload! name)
+  ;; Reread the package and run it again: a plugin author's loop, and the proof
+  ;; that the registry can forget an owner without forgetting anyone else.
+  (define p (plugin-find name))
+  (cond
+    [(not p) (raise-arguments-error 'plugin-reload! "no such plugin" "name" name)]
+    [else
+     (plugin-forget! name)
+     (set-plugin-state! p 'enabled)
+     (set-plugin-reason! p #f)
+     (plugin-activate! name)
+     p]))
 
 (define (plugin-activate! name)
   ;; Runs the plugin's activate function. Anything it registers goes through
