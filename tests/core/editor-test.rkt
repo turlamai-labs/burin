@@ -1147,6 +1147,97 @@
  (check-equal? (editor-last-message ed) "Not inside a list")
  (check-equal? (col ed) 0))
 
+;; ---- indentation ----
+;;
+;; The language is decided by the buffer's path, so these open real files: a
+;; .rkt file gets the Lisp rule, a .txt file keeps the four spaces it always had.
+
+(define (open-rkt text)
+  (define dir (make-temporary-file "burin-indent-~a" 'directory))
+  (define file (build-path dir "code.rkt"))
+  (call-with-output-file file #:exists 'truncate (lambda (out) (display text out)))
+  (define ed (new-ed ""))
+  (editor-open-file! ed file)
+  ed)
+
+(test-case
+ "TAB indents the line to the depth of the form, and point rides along"
+ (define ed (open-rkt "(define (f x)\n(if x\n(g x)\n(h x)))\n"))
+ (editor-goto-position! ed 1 0)
+ (keys! ed "i" "tab" "escape")
+ ;; Inside (define, and (if opens after this line's atom: two spaces.
+ (check-equal? (text ed) "(define (f x)\n  (if x\n(g x)\n(h x)))\n")
+ ;; Point rode the two spaces and then Vim's escape put it on the last one.
+ (check-equal? (col ed) 1))
+
+(test-case
+ "TAB presses twice is not a second step, and undo takes the line back"
+ (define ed (open-rkt "(a\nb)\n"))
+ (editor-goto-position! ed 1 0)
+ (run-command ed 'indent-line)
+ (check-equal? (text ed) "(a\n  b)\n")
+ (run-command ed 'indent-line)                       ; already right: no edit
+ (check-equal? (text ed) "(a\n  b)\n")
+ (run-command ed 'undo)
+ (check-equal? (text ed) "(a\nb)\n"))
+
+(test-case
+ "a line that starts inside a string keeps the indentation the author typed"
+ (define ed (open-rkt "(display \"one\n     two\")\n"))
+ (editor-goto-position! ed 1 0)
+ (run-command ed 'indent-line)
+ (check-equal? (text ed) "(display \"one\n     two\")\n"))
+
+(test-case
+ "C-j breaks the line and indents the new one"
+ (define ed (open-rkt "(define (f x)"))
+ (keys! ed "A" "C-j" "escape")
+ (check-equal? (text ed) "(define (f x)\n  ")
+ (check-equal? (line ed) 1)
+ ;; Two spaces of indent written, and the normal-mode cursor on the last one.
+ (check-equal? (col ed) 1))
+
+(test-case
+ "indent-buffer fixes the whole file as one undo step"
+ (define ed (open-rkt "(define (f x)\n(if x\n(g x)\n(h x)))\n"))
+ (run-command ed 'indent-buffer)
+ (check-equal? (text ed) (string-append "(define (f x)\n"
+                                        "  (if x\n"
+                                        "    (g x)\n"
+                                        "    (h x)))\n"))
+ (run-command ed 'undo)
+ (check-equal? (text ed) "(define (f x)\n(if x\n(g x)\n(h x)))\n"))
+
+(test-case
+ "indent-region needs a region, and a language with a rule"
+ (define ed (open-rkt "(a\nb)\n"))
+ (run-command ed 'indent-region)
+ (check-equal? (editor-last-message ed) "No active region")
+ (mark-region! ed (cons 0 0) (cons 1 1))
+ (run-command ed 'indent-region)
+ (check-equal? (text ed) "(a\n  b)\n")
+ ;; A text file has no indentation rule, and says so instead of guessing.
+ (define dir (make-temporary-file "burin-indent-~a" 'directory))
+ (define file (build-path dir "notes.txt"))
+ (call-with-output-file file #:exists 'truncate (lambda (out) (display "(a\nb)\n" out)))
+ (define ed2 (new-ed ""))
+ (editor-open-file! ed2 file)
+ (run-command ed2 'indent-buffer)
+ (check-equal? (editor-last-message ed2) "No indentation rule for this language")
+ (check-equal? (text ed2) "(a\nb)\n"))
+
+(test-case
+ "TAB in a buffer with no rules still types the four spaces"
+ (define dir (make-temporary-file "burin-indent-~a" 'directory))
+ (define file (build-path dir "notes.txt"))
+ (call-with-output-file file #:exists 'truncate (lambda (out) (display "" out)))
+ (define ed (new-ed ""))
+ (editor-open-file! ed file)
+ (keys! ed "i" "tab" "escape")
+ (check-equal? (text ed) "    "))
+
+
+
 
 
 

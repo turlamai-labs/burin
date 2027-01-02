@@ -46,6 +46,7 @@
          ;; imported under a different name.
          (rename-in "git.rkt" [git-status git-working-tree-status])
          "highlight.rkt"
+         "indent.rkt"
          "keys.rkt"
          "keymap.rkt"
          "lsp.rkt"
@@ -287,6 +288,9 @@
     (cons 'C-M-b 'backward-sexp)
     (cons 'C-M-k 'kill-sexp)
     (cons 'C-M-u 'backward-up-list)
+    ;; C-j breaks the line and indents the new one, which is the key people use
+    ;; when they are writing a form rather than typing prose.
+    (cons 'C-j 'newline-and-indent)
     (cons 'C-n 'next-line)
     (cons 'C-p 'previous-line)
     (cons 'C-d 'delete-char)
@@ -502,6 +506,72 @@
   (cond
     [start (index-point! b start)]
     [else (editor-echo ed "Not inside a list")]))
+
+;; ---- indentation ----
+;;
+;; TAB asks one question, and in a Lisp file the answer comes from indent.rkt:
+;; how deep is this line. Anywhere else it is the four spaces it always was, so
+;; that a buffer with no rules is not a buffer that refuses to type.
+
+(define (editor-lisp-buffer? ed)
+  (and (memq (language-for-path (buffer-path (buf ed))) '(racket lisp)) #t))
+
+(define (editor-rewrite-indent! ed b line want)
+  ;; Replace one line's leading whitespace, keeping point on the character it was
+  ;; on. The caller has already decided that `want` differs from what is there.
+  (define have (leading-space-count (buffer-line b line)))
+  (define col (buffer-point-col b))
+  (define new-col (if (>= col have) (+ want (- col have)) want))
+  (buffer-group b 'indent
+    (lambda ()
+      (buffer-replace-region! b (cons line 0) (cons line have) (make-string want #\space))))
+  (when (= (buffer-point-line b) line)
+    (buffer-point-set! b line new-col)))
+
+(define (editor-indent-line! ed line)
+  ;; One line, one undo step. A line that begins inside a string or a comment is
+  ;; left exactly as it is, which is why the pure function answers #f.
+  (define b (buf ed))
+  (define want (lisp-indent-for-line (buffer-text b) line (editor-option-ref ed 'indent-width 2)))
+  (cond
+    [(not want) (void)]
+    [(= want (leading-space-count (buffer-line b line))) (void)]
+    [else (editor-rewrite-indent! ed b line want)]))
+
+(define (editor-indent-lines! ed from to)
+  ;; A range of lines as one undo step, so `M-x indent-region` is undone whole.
+  (define b (buf ed))
+  (buffer-group b 'indent
+    (lambda ()
+      (for ([line (in-range from (min to (buffer-line-count b)))])
+        (editor-indent-line! ed line)))))
+
+(define (editor-indent-for-tab! ed)
+  (cond
+    [(editor-lisp-buffer? ed) (editor-indent-line! ed (buffer-point-line (buf ed)))]
+    [else (insert-text! ed (make-string (editor-option-ref ed 'tab-width 4) #\space))]))
+
+(void (set-tab-command! editor-indent-for-tab!))
+
+(define-command indent-line (ed arg) "Indent the current line, or insert spaces where there are no rules."
+  (editor-indent-for-tab! ed))
+
+(define-command newline-and-indent (ed arg) "Break the line and indent the new one."
+  (insert-text! ed "\n")
+  (when (editor-lisp-buffer? ed)
+    (editor-indent-line! ed (buffer-point-line (buf ed)))))
+
+(define-command indent-region (ed arg) "Indent every line of the region."
+  (define r (buffer-region (buf ed)))
+  (cond
+    [(not r) (editor-echo ed "No active region")]
+    [(not (editor-lisp-buffer? ed)) (editor-echo ed "No indentation rule for this language")]
+    [else (editor-indent-lines! ed (car (car r)) (add1 (car (cdr r))))]))
+
+(define-command indent-buffer (ed arg) "Indent every line of the buffer."
+  (cond
+    [(not (editor-lisp-buffer? ed)) (editor-echo ed "No indentation rule for this language")]
+    [else (editor-indent-lines! ed 0 (buffer-line-count (buf ed)))]))
 
 ;; ---- rewriting a region ----
 ;;
@@ -1970,6 +2040,7 @@
     search replace execute-command describe-command toggle-line-numbers save-and-quit
     narrow-to-region widen forward-word backward-word kill-word backward-kill-word
     forward-sexp backward-sexp kill-sexp backward-up-list
+    indent-line newline-and-indent indent-region indent-buffer
     upcase-region downcase-region capitalize-region sort-lines reverse-lines
     delete-duplicate-lines flush-lines keep-lines
     query-replace query-replace-yes query-replace-no query-replace-all query-replace-quit

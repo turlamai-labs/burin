@@ -143,6 +143,7 @@
           '()
           (vim-state 'normal #f #f #f #f #f #f #f #f #f #f)
           (make-hasheq (list (cons 'tab-width 4)
+                             (cons 'indent-width 2)
                              (cons 'scroll-margin 3)
                              (cons 'line-numbers? #f)
                              (cons 'cursor-line? #t)))
