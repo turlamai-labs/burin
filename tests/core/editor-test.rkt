@@ -863,6 +863,123 @@
  (run-command ed 'call-last-kbd-macro)
  (check-equal? (editor-last-message ed) "Ran 1 key"))
 
+;; ---- words and regions ----
+
+(define (mark-region! ed from to)
+  (define b (editor-current-buffer ed))
+  (buffer-mark-set! b (car from) (cdr from))
+  (buffer-point-set! b (car to) (cdr to))
+  (void))
+
+(test-case
+ "M-f and M-b walk the words, and a count walks several"
+ (define ed (new-ed "one two three"))
+ (keys! ed "M-f")
+ (check-equal? (col ed) 3)
+ (keys! ed "M-b")
+ (check-equal? (col ed) 0)
+ (run-command ed 'forward-word 2)
+ (check-equal? (col ed) 7)
+ ;; A name written with a "?" is one word, not a word and a punctuation mark.
+ (define ed2 (new-ed "even? set! x"))
+ (keys! ed2 "M-f")
+ (check-equal? (col ed2) 5)
+ (keys! ed2 "M-d")
+ (check-equal? (text ed2) "even? x"))
+
+(test-case
+ "M-d kills the word forward and the backspace key kills it backward"
+ (define ed (new-ed "alpha beta"))
+ (keys! ed "M-d")
+ (check-equal? (text ed) " beta")
+ (check-equal? (editor-kill-ring-head ed) "alpha")
+ ;; The kill is on the ring, so it comes back with yank.
+ (keys! ed "C-y")
+ (check-equal? (text ed) "alpha beta")
+ (buffer-goto-line-end! (editor-current-buffer ed) 0)
+ (keys! ed "M-backspace")
+ (check-equal? (text ed) "alpha ")
+ (check-equal? (editor-kill-ring-head ed) "beta")
+ ;; With nothing left to take, the command does nothing rather than looping.
+ (buffer-goto-line-end! (editor-current-buffer ed) 0)
+ (run-command ed 'kill-word)
+ (check-equal? (text ed) "alpha "))
+
+(test-case
+ "case commands rewrite the region as one undo step"
+ (define ed (new-ed "one Two\nthree"))
+ (mark-region! ed (cons 0 0) (cons 1 5))
+ (run-command ed 'upcase-region)
+ (check-equal? (text ed) "ONE TWO\nTHREE")
+ (run-command ed 'undo)
+ (check-equal? (text ed) "one Two\nthree")
+ (run-command ed 'capitalize-region)
+ (check-equal? (text ed) "One Two\nThree")
+ (run-command ed 'downcase-region)
+ (check-equal? (text ed) "one two\nthree")
+ ;; The keys Emacs has always used for case are bound to the same commands.
+ (run-command ed 'upcase-region)
+ (keys! ed "C-x" "C-l")
+ (check-equal? (text ed) "one two\nthree")
+ ;; Running a rewrite on text that is already in that case says so.
+ (run-command ed 'downcase-region)
+ (check-equal? (editor-last-message ed) "No change to the region")
+ ;; Without a region the command says what is missing instead of guessing.
+ (keys! ed "escape")
+ (buffer-mark-clear! (editor-current-buffer ed))
+ (run-command ed 'upcase-region)
+ (check-equal? (editor-last-message ed) "No active region"))
+
+(define (select-all! ed)
+  (define b (editor-current-buffer ed))
+  (buffer-mark-set! b 0 0)
+  (buffer-goto-buffer-end! b)
+  (void))
+
+(test-case
+ "the region's lines can be sorted, reversed and de-duplicated"
+ (define sorted (new-ed "pear\nApple\npear"))
+ (select-all! sorted)
+ (run-command sorted 'sort-lines)
+ (check-equal? (text sorted) "Apple\npear\npear")
+ (define reversed (new-ed "one\ntwo\nthree"))
+ (select-all! reversed)
+ (run-command reversed 'reverse-lines)
+ (check-equal? (text reversed) "three\ntwo\none")
+ (define unique (new-ed "a\nb\na\nb"))
+ (select-all! unique)
+ (run-command unique 'delete-duplicate-lines)
+ (check-equal? (text unique) "a\nb")
+ ;; The newline that ended the region is not a line, and survives the rewrite.
+ (define ended (new-ed "b\na\n"))
+ (select-all! ended)
+ (run-command ended 'sort-lines)
+ (check-equal? (text ended) "a\nb\n"))
+
+(test-case
+ "M-x flush-lines and keep-lines drop lines by what they say"
+ (define ed (new-ed "keep 1\ndrop\ndrop 2\nkeep 3"))
+ (mark-region! ed (cons 0 0) (cons 3 6))
+ (run-command ed 'flush-lines)
+ (for ([c (in-string "drop")]) (editor-key-string! ed (string c)))
+ (editor-key-string! ed "return")
+ (check-equal? (text ed) "keep 1\nkeep 3")
+ (run-command ed 'undo)
+ (check-equal? (text ed) "keep 1\ndrop\ndrop 2\nkeep 3")
+ (mark-region! ed (cons 0 0) (cons 3 6))
+ (run-command ed 'keep-lines)
+ (for ([c (in-string "keep")]) (editor-key-string! ed (string c)))
+ (editor-key-string! ed "return")
+ (check-equal? (text ed) "keep 1\nkeep 3")
+ ;; A pattern that will not compile is a message, and the text is untouched.
+ (run-command ed 'flush-lines)
+ (editor-key-string! ed "(")
+ (editor-key-string! ed "return")
+ (check-true (string-contains? (editor-last-message ed) "Bad regexp")))
+
+
+
+
 
 
 

@@ -293,6 +293,31 @@ match step past it, so `/` keeps Vim's meaning of "the next one".
 logic has tests that need no filesystem. ripgrep is a dependency of that one
 command, not of the editor: without `rg` on PATH the command says so.
 
+## Words, and rewriting what a region says
+
+`M-f`, `M-b`, `M-d` and `M-backspace` are the four keys that make a reader feel
+at home, and the only interesting thing about them is the answer to "what is a
+word". That answer lives in `core/text.rkt`, on a string, with no buffer and no
+point: letters, digits, `_`, `-`, `'`, and `?`/`!` because they end a Racket name.
+Counting `?` and `!` is a choice with a cost — in prose, "hello!" is one word —
+and it is the choice a code editor makes; Emacs makes it too, in a Lisp buffer.
+The editor only translates between an index into the buffer's text and a point,
+which is why a word may end on the line below.
+
+Case, order and line filters are one shape: take the region's text, hand it to a
+function from text to text, put the answer back. Three details are deliberate:
+
+- It is one undo unit covering both the delete and the insert, so `C-_` puts the
+  whole region back. That is a promise the buffer has to keep, and it did not:
+  a group whose second edit carried a different key replaced its own first
+  snapshot with the half-deleted state, so undoing a rewrite restored a fragment.
+  `record!` now keeps the first snapshot and ignores later keys.
+- `split-lines`/`join-lines` treat the newline that ended a region as part of the
+  text, not as an empty last line, so sorting a region that ended in a newline
+  does not glue it to the line below.
+- The region's text is compared before and after, and an unchanged rewrite says
+  "No change to the region" instead of leaving an undo step that looks like work.
+
 ## Git and external tools
 
 `M-x git-status` and `M-x git-diff-buffer` shell out to `git` and show the

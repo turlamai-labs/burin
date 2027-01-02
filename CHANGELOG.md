@@ -8,6 +8,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/) and
 
 ### Added
 
+- Words have keys: `M-f` and `M-b` move by word, `M-d` and `M-backspace` kill
+  one, and a count does it that many times. A word is what a Racket name is —
+  letters, digits, `_`, `-`, `'`, and `?`/`!` — so `M-d` on `even?` takes the
+  whole name rather than the half before the question mark, and a word may end on
+  the next line.
+- The region can be rewritten: `M-x upcase-region` (`C-x C-u`),
+  `downcase-region` (`C-x C-l`), `capitalize-region`, `sort-lines`,
+  `reverse-lines`, `delete-duplicate-lines`, and `flush-lines`/`keep-lines`,
+  which ask for a regexp. Each is one undo unit, and the newline that ended the
+  region survives the rewrite instead of gluing the region to the line below.
 - Plugins can now reach the editor instead of guessing: the context carries
   `buffer-path` (where this text came from), `project-root` and `show-panel`,
   the last two asked of the editor through its services. `plugin-services` is the
@@ -142,6 +152,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/) and
 
 ### Fixed
 
+- Undo after a grouped change — a replacement, a region rewrite, anything that
+  deletes and then inserts inside one group — restored a fragment instead of the
+  text it replaced: the group threw away its first snapshot when the second edit
+  carried a different key. It keeps the first one now, so `C-_` puts back what
+  was there and `C-x u` puts the change back again.
 - Argument errors raised by the editor said only "contract violation": on this
   Racket `raise-arguments-error` wants the field names as strings, so
   `M-x run-command` with a missing command, a plugin that declared no permission,

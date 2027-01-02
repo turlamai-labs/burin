@@ -107,6 +107,18 @@
  (check-equal? (buffer-text x) ""))
 
 (test-case
+ "a group that deletes and then inserts undoes to what was there before it"
+ ;; A replace is two edits with two keys; the unit must remember the state
+ ;; before the delete, not the state between the two.
+ (define x (b "one two"))
+ (buffer-group x 'upcase (lambda () (buffer-replace-region! x (cons 0 0) (cons 0 7) "ONE TWO")))
+ (check-equal? (buffer-text x) "ONE TWO")
+ (buffer-undo! x)
+ (check-equal? (buffer-text x) "one two")
+ (buffer-redo! x)
+ (check-equal? (buffer-text x) "ONE TWO"))
+
+(test-case
  "region is ordered whatever the mark order"
  (define x (b "abcdef"))
  (buffer-goto! x 0 1)
