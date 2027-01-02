@@ -54,6 +54,7 @@ from the editor's internals, and does not `require` any `core/` module.
 | `mode` | `(name label extensions)` → a `major-mode`. |
 | `echo` | `(ed text)` — the echo area, the only output a plugin gets today. |
 | `slot` | `(name renderer)` — paint a panel; see `ui-slot` below. |
+| `hook` | `(name proc)` — run `proc` when the editor fires that hook; see `Hooks` below. |
 | `read-buffer` | `(ed)` → the current buffer's text; needs `buffer-read`. |
 | `buffer-names` | `(ed)` → names of the open buffers; needs `buffer-read`. |
 | `buffer-path` | `(ed)` → the current buffer's file as a path, or `#f`; needs `buffer-read`. |
@@ -86,12 +87,14 @@ refused rather than half-loaded.
 | `command` | 1 | a `command` struct; goes live in the command table at once |
 | `keymap` | 1 | a named `keymap`, bindable from settings |
 | `mode` | 1 | a `major-mode`, registered for its file extensions |
-| `hook` | 1 | `(cons hook-symbol procedure)` |
+| `hook` | 1 | `(register 'hook 'hook-name procedure)` — the function run when the editor fires that name |
 | `ui-slot` | 1 | `(cons slot-symbol renderer)`, text for a panel |
 | `service` | 1 | `(cons service-symbol handler)`, long-running work |
 
 Registering the same id twice replaces the first value. That is what REPL
-re-evaluation and plugin reload need, and it keeps `where-is` honest.
+re-evaluation and plugin reload need, and it keeps `where-is` honest. Hooks are
+the exception and the reason they keep their own table: a hook stacks, so two
+plugins on one name both run instead of the second replacing the first.
 
 ### Panels: the `ui-slot` point
 
@@ -119,6 +122,36 @@ requires no `core/` module and knows nothing about windows.
 Two properties are deliberate: a plugin that never draws costs nothing until its
 slot is asked for, and a slot lives in the same registry as every other
 extension, so `reset-plugins!` forgets it with the rest.
+
+### Hooks: the editor fires, the plugin answers
+
+A hook is a name the editor fires at a point that matters, and a list of
+functions that run there. Three names are fired today:
+
+| Hook | Fired | With |
+| --- | --- | --- |
+| `after-open` | a file is opened, or visited while already open | the buffer |
+| `before-save` | before the buffer is written, so the hook can still change what lands on disk | the buffer |
+| `after-save` | after the file is written | the buffer |
+
+```racket
+(define (activate ctx)
+  ((hash-ref ctx 'require-permission!) 'buffer-read)
+  ((hash-ref ctx 'hook) 'after-open
+   (lambda (ed b) ((hash-ref ctx 'echo) ed (format "~a opened" (buffer-name b))))))
+```
+
+Hooks stack in registration order, and firing one wakes a plugin that declared
+it in its manifest but has not run yet — the same lazy path commands use, so a
+plugin whose only work is a hook costs nothing until the first save. A hook that
+raises disables its own plugin, with the reason kept in `plugin-load-errors`, and
+the hooks behind it still run: a plugin that cannot save must not cost the save.
+`M-x plugin-list` shows what each package asked for; the hook names themselves
+are listed by `plugin-hooks` for anyone writing a test.
+
+`plugins/save-cleanup` is the worked example: it declares `(hook . before-save)`
+and nothing else, strips trailing blanks and makes the file end in one newline on
+the way to disk, and says how many lines it changed.
 
 ### Services: what the editor offers, and what it says when it does not
 

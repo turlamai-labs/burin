@@ -34,6 +34,10 @@
          plugin-for-extension
          plugin-owning
          plugin-install-hooks!
+         plugin-hook-add!
+         plugin-hooks
+         plugin-hook-functions
+         plugin-run-hook!
          plugin-note-error!
          load-module-value
          plugins
@@ -91,6 +95,7 @@
   (case point
     [(command) (register-command! value)]
     [(mode) (register-major-mode! value)]
+    [(hook) (plugin-hook-add! owner id value)]
     [else (void)])
   value)
 
@@ -191,6 +196,53 @@
 (define (plugin-slot-renderer name)
   (define entry (hash-ref (slot-table) name #f))
   (and entry (cdr entry)))
+
+;; ---- hooks ----
+;;
+;; A hook is a name the editor fires at a point that matters (after a file is
+;; opened, before it is written, after it is written) and a list of functions
+;; that run there. Unlike a command, a hook stacks: two plugins on one name both
+;; run, in the order they registered, which is why hooks keep their own table
+;; instead of the one-value-per-id registry.
+;;
+;; A hook that raises is its own plugin's failure. It is disabled with the
+;; reason kept, and the hooks behind it still run: a plugin that cannot save
+;; must not cost the save.
+
+(define hooks-table (make-hash))    ; hook name -> (listof (cons owner proc))
+
+(define (plugin-hook-add! owner name proc)
+  (unless (symbol? name)
+    (raise-arguments-error 'register! "a hook name is a symbol" "name" name))
+  (unless (procedure? proc)
+    (raise-arguments-error 'register! "a hook is a procedure of the editor" "hook" name))
+  (hash-update! hooks-table name (lambda (old) (append old (list (cons owner proc)))) '())
+  proc)
+
+(define (plugin-hooks)
+  ;; The names that have anything on them, sorted: what a plugin author can ask
+  ;; for and what the editor is documented to fire.
+  (sort (hash-keys hooks-table) string<? #:key symbol->string))
+
+(define (plugin-hook-functions name)
+  (hash-ref hooks-table name '()))
+
+(define (plugin-declares-hook? name)
+  (for/list ([p (in-list (plugins))]
+             #:when (member (cons 'hook name) (manifest-extensions (plugin-manifest p))))
+    (manifest-name (plugin-manifest p))))
+
+(define (plugin-run-hook! ed name . args)
+  (for ([owner (in-list (plugin-declares-hook? name))])
+    (plugin-ensure-active! owner))
+  (for ([entry (in-list (plugin-hook-functions name))])
+    (define owner (car entry))
+    (define proc (cdr entry))
+    (with-handlers ([exn:fail?
+                     (lambda (e)
+                       (plugin-disable! owner (format "hook ~a: ~a" name (exn-message e))))])
+      (apply proc ed args)))
+  (void))
 
 (define (plugins) (sort (hash-values plugins-table) string<? #:key (lambda (p) (manifest-name (plugin-manifest p)))))
 
@@ -298,6 +350,7 @@
 (define (reset-plugins!)
   (hash-clear! plugins-table)
   (hash-clear! registry)
+  (hash-clear! hooks-table)
   (command-activate-hook #f)
   (set! load-errors '()))
 
@@ -333,6 +386,8 @@
                   (major-mode name label #f extensions #f))
           'slot (lambda (name renderer)
                   (plugin-register-slot! (manifest-name m) name renderer))
+          'hook (lambda (name proc)
+                  (plugin-hook-add! (manifest-name m) name proc))
           ;; Reading is a permission, not a convenience: a plugin that did not
           ;; declare buffer-read gets an error, not text.
           'read-buffer (lambda (ed)
