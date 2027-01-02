@@ -293,6 +293,26 @@ match step past it, so `/` keeps Vim's meaning of "the next one".
 logic has tests that need no filesystem. ripgrep is a dependency of that one
 command, not of the editor: without `rg` on PATH the command says so.
 
+## Asking about each match
+
+`M-%` asks about every match in turn: `y` replaces this one and finds the next,
+`n` keeps it and moves on, `!` takes this one and all the rest, `q` or ESC stops.
+The interesting part is not the walk but the answer: `y` must not need a return,
+so while the question is open the four keys are bound by a minor keymap and
+everything else falls through to the modal grammar — a stray `dd` is not swallowed
+by a prompt, and `C-g` is bound too, because a reader will press it.
+
+The walk is state, not a loop: `editor-options` holds the from/to pair, the count
+and whether it stopped, so a command that answers the question can pick the walk
+up wherever it is. Each replacement is its own undo step, which is what makes
+undo a way to back out of a `!` one match at a time. The previous
+`minor-keymaps` value is saved before the first question and put back at the end,
+even when the answer is "nothing to do".
+
+`M-x replace`, on `M-x` and in ex as `%s/…/…/g`, stays the command that never
+asks: it is the right tool for a careful script, and the wrong one for a reader
+who wants to look at each hit.
+
 ## Words, and rewriting what a region says
 
 `M-f`, `M-b`, `M-d` and `M-backspace` are the four keys that make a reader feel

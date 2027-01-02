@@ -294,12 +294,24 @@
     (cons 'M-> 'end-of-buffer)
     (cons 'C-_ 'undo)
     (cons 'C-s 'search)
-    (cons 'M-% 'replace)
+    (cons 'M-% 'query-replace)
     (cons 'C-h (make-keymap 'C-h (list (cons 'f 'describe-command)))))))
 
 ;; Vim mode needs no keymap of its own: the grammar is the keymap. These bind
 ;; the few commands a modal user still reaches by name.
 (define normal-keymap (make-keymap 'normal '()))
+
+;; While a match is being asked about, four keys answer and everything else
+;; falls through to the modal grammar.
+(define query-replace-keymap
+  (make-keymap 'query-replace
+               (list (cons 'y 'query-replace-yes)
+                     (cons 'n 'query-replace-no)
+                     (cons '! 'query-replace-all)
+                     (cons 'q 'query-replace-quit)
+                     (cons 'return 'query-replace-quit)
+                     (cons 'escape 'query-replace-quit)
+                     (cons 'C-g 'query-replace-quit))))
 
 (define (emacs-keymap)
   (make-keymap 'emacs
@@ -1588,6 +1600,124 @@
                        'read "")))
    'read ""))
 
+;; ---- query replace ----
+;;
+;; The question is asked once per match and the answer is a key, not a line: y
+;; replaces and goes on, n skips this one, ! takes the rest, q stops. A key is
+;; what a reader wants to press, so while the question is open the four keys are
+;; bound by a minor keymap — the mechanism exists for modes — and every other key
+;; falls through to the modal grammar, so a stray "dd" is not swallowed by a
+;; prompt. When the walk ends the keymap is taken away again.
+
+(define (find-literal text from start)
+  ;; Index of `from` at or after `start`, or #f.
+  (define n (string-length text))
+  (define m (string-length from))
+  (let loop ([i start])
+    (cond
+      [(> (+ i m) n) #f]
+      [(string=? (substring text i (+ i m)) from) i]
+      [else (loop (add1 i))])))
+
+(define (query-replace-state ed) (editor-option-ref ed 'query-replace #f))
+
+(define (query-replace-start! ed from to)
+  (cond
+    [(string=? from "") (editor-echo ed "Nothing to replace")]
+    [else
+     (editor-option-set! ed 'query-replace (hasheq 'from from 'to to 'done 0 'stopped #f))
+     ;; What was there before is what goes back, even when it was nothing.
+     (editor-option-set! ed 'query-replace-keymaps (editor-option-ref ed 'minor-keymaps '()))
+     (editor-option-set! ed 'minor-keymaps
+                         (cons query-replace-keymap (editor-option-ref ed 'minor-keymaps '())))
+     (query-replace-step! ed)]))
+
+(define (query-replace-step! ed)
+  (define state (query-replace-state ed))
+  (define b (buf ed))
+  (define at (find-literal (buffer-text b) (hash-ref state 'from) (point-index b)))
+  (cond
+    [(not at) (query-replace-finish! ed)]
+    [else
+     (index-point! b at)
+     (editor-echo ed (format "Replace ~a with ~a? (y n ! q)"
+                             (hash-ref state 'from) (hash-ref state 'to)))]))
+
+(define (query-replace-put! ed state)
+  ;; Swap the match under point for the replacement, as one undo step.
+  (define b (buf ed))
+  (define at (point-index b))
+  (define from (hash-ref state 'from))
+  (buffer-group b 'query-replace
+                (lambda ()
+                  (buffer-replace-region! b (buffer-index->position b at)
+                                          (buffer-index->position b (+ at (string-length from)))
+                                          (hash-ref state 'to)))))
+
+(define (query-replace-finish! ed)
+  (define state (query-replace-state ed))
+  (when state
+    (define done (hash-ref state 'done 0))
+    (editor-option-set! ed 'query-replace #f)
+    (editor-option-set! ed 'minor-keymaps (editor-option-ref ed 'query-replace-keymaps '()))
+    (editor-option-set! ed 'query-replace-keymaps #f)
+    (editor-echo ed
+                 (cond
+                   [(and (hash-ref state 'stopped #f) (zero? done)) "Quit; nothing replaced"]
+                   [(hash-ref state 'stopped #f)
+                    (format "Stopped, having replaced ~a occurrence~a" done (if (= done 1) "" "s"))]
+                   [else (format "Replaced ~a occurrence~a" done (if (= done 1) "" "s"))]))))
+
+(define-command query-replace (ed arg) "Replace occurrences, asking about each one."
+  (editor-minibuffer-start!
+   ed "Query replace: " (lambda (ed from)
+                          (cond
+                            [(string=? from "") (editor-echo ed "Nothing to replace")]
+                            [else
+                             (editor-minibuffer-start!
+                              ed (format "Replace ~a with: " from)
+                              (lambda (ed to) (query-replace-start! ed from to))
+                              'read "")]))
+   'read ""))
+
+(define-command query-replace-yes (ed arg) "Replace this match and find the next."
+  (define state (query-replace-state ed))
+  (when state
+    (query-replace-put! ed state)
+    (editor-option-set! ed 'query-replace (hash-update state 'done add1))
+    (query-replace-step! ed)))
+
+(define-command query-replace-no (ed arg) "Keep this match and find the next."
+  (define state (query-replace-state ed))
+  (when state
+    ;; One character past the match, so the next search cannot find it again.
+    (define b (buf ed))
+    (index-point! b (min (add1 (point-index b)) (buffer-length b)))
+    (query-replace-step! ed)))
+
+(define-command query-replace-all (ed arg) "Replace this match and every one after it."
+  (define state (query-replace-state ed))
+  (when state
+    (define b (buf ed))
+    (define from (hash-ref state 'from))
+    (define done
+      (let loop ([n (hash-ref state 'done 0)])
+        (define at (find-literal (buffer-text b) from (point-index b)))
+        (cond
+          [(not at) n]
+          [else
+           (index-point! b at)
+           (query-replace-put! ed state)
+           (loop (add1 n))])))
+    (editor-option-set! ed 'query-replace (hash-set state 'done done))
+    (query-replace-finish! ed)))
+
+(define-command query-replace-quit (ed arg) "Stop the walk and keep what was replaced."
+  (define state (query-replace-state ed))
+  (when state
+    (editor-option-set! ed 'query-replace (hash-set state 'stopped #t))
+    (query-replace-finish! ed)))
+
 (define-command execute-command (ed arg) "Run a command by name."
   (editor-minibuffer-start!
    ed "M-x " (lambda (ed text)
@@ -1757,6 +1887,7 @@
   enlarge-window shrink-window enlarge-window-horizontally shrink-window-horizontally
     delete-window delete-other-windows
     search replace execute-command describe-command toggle-line-numbers save-and-quit
+    query-replace query-replace-yes query-replace-no query-replace-all query-replace-quit
     search-backward goto-line beginning-of-buffer end-of-buffer
     project-search next-error previous-error
     plugin-list describe-plugin))
@@ -1901,6 +2032,7 @@
      (set-editor-top! ed (max 0 (- (add1 line) text-h)))]
     [else (void)])
   ed)
+
 
 
 

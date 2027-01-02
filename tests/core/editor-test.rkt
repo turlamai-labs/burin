@@ -977,6 +977,74 @@
  (editor-key-string! ed "return")
  (check-true (string-contains? (editor-last-message ed) "Bad regexp")))
 
+;; ---- query replace ----
+
+(define (type-string! ed str)
+  (for ([c (in-string str)]) (editor-key-string! ed (string c)))
+  (editor-key-string! ed "return"))
+
+(define (query-replace! ed from to)
+  (run-command ed 'query-replace)
+  (type-string! ed from)
+  (type-string! ed to))
+
+(test-case
+ "M-% asks about each match, and y takes it and finds the next"
+ (define ed (new-ed "one two one"))
+ (query-replace! ed "one" "1")
+ ;; The question is open, point is on the first match, and no return is needed:
+ ;; y is a key.
+ (check-equal? (editor-last-message ed) "Replace one with 1? (y n ! q)")
+ (check-equal? (col ed) 0)
+ (keys! ed "y")
+ (check-equal? (text ed) "1 two one")
+ (check-equal? (col ed) 6)
+ (keys! ed "n")
+ (check-equal? (text ed) "1 two one")
+ (check-equal? (editor-last-message ed) "Replaced 1 occurrence")
+ ;; The four keys are gone again, so an ordinary y is not a stale binding.
+ (keys! ed "y")
+ (check-false (string-contains? (editor-last-message ed) "Replace one")))
+
+(test-case
+ "! takes this match and every one after it, as one undo step per match"
+ (define ed (new-ed "a a a a"))
+ (query-replace! ed "a" "b")
+ (keys! ed "!")
+ (check-equal? (text ed) "b b b b")
+ (check-equal? (editor-last-message ed) "Replaced 4 occurrences")
+ ;; Undo walks back one replacement at a time, because each was its own step.
+ (run-command ed 'undo)
+ (check-equal? (text ed) "b b b a"))
+
+(test-case
+ "q stops the walk and says what it had already done"
+ (define ed (new-ed "x x x"))
+ (query-replace! ed "x" "y")
+ (keys! ed "y")
+ (keys! ed "q")
+ (check-equal? (text ed) "y x x")
+ (check-equal? (editor-last-message ed) "Stopped, having replaced 1 occurrence")
+ ;; Quitting before any match is not a count of nothing.
+ (define ed2 (new-ed "z"))
+ (query-replace! ed2 "z" "w")
+ (keys! ed2 "escape")
+ (check-equal? (text ed2) "z")
+ (check-equal? (editor-last-message ed2) "Quit; nothing replaced"))
+
+(test-case
+ "an empty search and a search that finds nothing are messages, not walks"
+ (define ed (new-ed "text"))
+ (run-command ed 'query-replace)
+ (editor-key-string! ed "return")
+ (check-equal? (editor-last-message ed) "Nothing to replace")
+ (define ed2 (new-ed "text"))
+ (query-replace! ed2 "absent" "here")
+ (check-equal? (text ed2) "text")
+ (check-equal? (editor-last-message ed2) "Replaced 0 occurrences")
+ ;; The keymap is back to whatever it was, so typing still types.
+ (check-equal? (editor-option-ref ed2 'minor-keymaps '()) '()))
+
 
 
 

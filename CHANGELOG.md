@@ -8,6 +8,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/) and
 
 ### Added
 
+- `M-%` query-replace: `y` replaces this match and finds the next, `n` keeps it
+  and moves on, `!` takes this one and all the rest, `q` or ESC stops. The four
+  answers are keys, not prompts followed by a return — a minor keymap answers
+  while the question is open and every other key still reaches the modal grammar.
+  Each replacement is one undo step, so a mistaken `!` backs out one match at a
+  time, and `M-x replace` is still the command that never asks.
 - Words have keys: `M-f` and `M-b` move by word, `M-d` and `M-backspace` kill
   one, and a count does it that many times. A word is what a Racket name is —
   letters, digits, `_`, `-`, `'`, and `?`/`!` — so `M-d` on `even?` takes the
@@ -135,6 +141,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/) and
 
 ### Changed
 
+- `M-%` is query-replace, as it is in Emacs; `M-x replace` (and `%s/…/…/g` in
+  ex) keeps the replace-everything command it used to be bound to.
 - A numeric key spec (`C-x 2`) is normalized when a keymap is built or
   consulted, so a binding written with a digit matches the key the page reports.
 - A plugin builds its extensions from the context hash (`command`, `mode`,
