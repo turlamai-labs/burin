@@ -23,6 +23,7 @@
          editor-last-message
          editor-pending-keys
          editor-run-hook!
+         editor-fire-hook!
          editor-ensure-visible!
          editor-poll-terminal!
          editor-terminal-live?
@@ -67,6 +68,14 @@
 
 (define (buf ed) (editor-current-buffer ed))
 
+(define (editor-fire-hook! ed name . args)
+  ;; Two tables, one order: hooks the editor added itself live in the editor's
+  ;; state, plugin hooks in the plugin registry, and both run here so a caller
+  ;; fires one name. Plugin hooks are last, and each one's failure stays its own
+  ;; plugin's problem — see plugin-run-hook!.
+  (apply editor-run-hook! ed name args)
+  (apply plugin-run-hook! ed name args))
+
 ;; ---------------- buffers and files ----------------
 
 (define (buffer-display-name b)
@@ -105,6 +114,7 @@
   (cond
     [existing (set-editor-cur! ed existing)
               (editor-option-set! ed 'major-mode (mode-for-path p))
+              (editor-fire-hook! ed 'after-open existing)
               existing]
     [else
      (define text (if (file-exists? p) (file->string p) ""))
@@ -112,6 +122,7 @@
      (editor-add-buffer! ed b)
      (editor-echo ed (format "~a~a" (if (file-exists? p) "Opened " "New file ") p))
      (when (file-exists? p) (remember-file! p))
+     (editor-fire-hook! ed 'after-open b)
      b]))
 
 (define (remember-file! path)
@@ -134,12 +145,15 @@
     [else
      (define p (path->complete-path target))
      (make-parent-directory* p)
+     ;; Before the file is written, so a hook can still change what lands on
+     ;; disk: the write reads the buffer after the hooks have run.
+     (editor-fire-hook! ed 'before-save b)
      (call-with-output-file p
        (lambda (o) (display (buffer-text b) o))
        #:exists 'truncate)
      (buffer-path-set! b p)
      (set-buffer-modified?! b #f)
-     (editor-run-hook! ed 'after-save b)
+     (editor-fire-hook! ed 'after-save b)
      (editor-echo ed (format "Wrote ~a (~a lines)" (path->string p) (buffer-line-count b)))
      #t]))
 

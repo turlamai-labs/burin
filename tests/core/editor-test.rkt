@@ -1405,3 +1405,56 @@
  (define ed4 (new-ed "(a]\n"))
  (run-command ed4 'check-parens)
  (check-equal? (editor-last-message ed4) "Mismatched ] at line 1"))
+
+;; ---- hooks ----
+;;
+;; The editor fires named hooks at the points that matter, and a plugin can
+;; hang work there. before-save is the one that earns its place: it runs before
+;; the file is written, so what the hook leaves in the buffer is what lands on
+;; disk.
+
+(test-case
+ "the save-cleanup plugin tidies a buffer on the way to disk"
+ ;; A plugin whose only extension is a hook: it is asleep until the editor
+ ;; fires before-save, which wakes it, which is the lazy path hooks share with
+ ;; commands.
+ (reset-plugins!)
+ (define dir (make-temporary-file "burin-plugin-~a" 'directory))
+ (define file (build-path dir "messy.txt"))
+ (call-with-output-file file #:exists 'truncate
+   (lambda (out) (display "one  \ntwo\nthree\t" out)))
+ (parameterize ([current-directory dir])
+   (define plugins-dir (build-path repo-root "plugins"))
+   (discover-plugins! (list (path->string plugins-dir)))
+   (define ed (new-ed ""))
+   (editor-open-file! ed file)
+   (editor-save! ed)
+   ;; The file ends in one newline and no line ends in a blank: what the hook
+   ;; left in the buffer is what was written.
+   (check-equal? (file->string file) "one\ntwo\nthree\n")
+   (check-equal? (text ed) "one\ntwo\nthree\n")
+   ;; The save reports itself last, so the last message is the save, not the
+   ;; hook that ran before it. Four lines because of the newline it added.
+   (check-equal? (editor-last-message ed)
+                 (format "Wrote ~a (4 lines)" (path->string (path->complete-path file)))))
+ (reset-plugins!))
+
+(test-case
+ "after-open fires when a file is opened and when it is revisited"
+ (reset-plugins!)
+ (define dir (make-temporary-file "burin-plugin-~a" 'directory))
+ (define file (build-path dir "note.txt"))
+ (call-with-output-file file #:exists 'truncate (lambda (out) (display "hi\n" out)))
+ (parameterize ([current-directory dir])
+   (define seen '())
+   (register-extension! 'hook 'after-open "test"
+                        (lambda (ed b) (set! seen (cons (buffer-name b) seen))))
+   (define ed (new-ed ""))
+   (editor-open-file! ed file)
+   (check-equal? (reverse seen) '("note.txt"))
+   ;; Opening the same file again finds the buffer instead of making a second
+   ;; one, and still says so through the hook.
+   (editor-open-file! ed file)
+   (check-equal? (length (editor-buffers ed)) 2)
+   (check-equal? (reverse seen) '("note.txt" "note.txt")))
+ (reset-plugins!))

@@ -80,7 +80,8 @@
  (check-equal? (command-name c) 'plugin-greet)
  (check-equal? (command-owner c) "good")
  (check-true (command-exists? 'plugin-greet))
- (check-equal? (car (extension-ref 'hook 'plugin-greet-hook)) 'after-init))
+ ;; A hook is keyed by the name the editor fires, and holds the function.
+ (check-true (procedure? (extension-ref 'hook 'after-init))))
 
 (test-case
  "a plugin that throws is disabled, with the reason kept"
@@ -254,3 +255,72 @@
    ((command-proc (find-command 'writer-insert)) ed 1)
    ((command-proc (find-command 'writer-replace)) ed 1)
    (check-equal? (reverse seen) '((insert "!") (replace "REPLACED")))))
+
+;; ---- hooks ----
+;;
+;; A hook stacks: two plugins on one name both run, in the order they
+;; registered, and a plugin whose hook raises is disabled without taking the
+;; others down. A plugin that only declares a hook is still asleep, so firing
+;; the hook wakes it — the same lazy path commands use.
+
+(define (hook-fixture name file extension)
+  (register-plugin!
+   (manifest-from-info
+    (hasheq 'name name
+            'version "0.1"
+            'api 1
+            'permissions '(buffer-write)
+            'extensions (list (cons 'hook extension))
+            'entry (build-path here file)))))
+
+(define (fake-writes)
+  ;; The context's write goes to a service; record what a hook asked for so the
+  ;; order it ran in is visible without an editor window.
+  (define seen '())
+  (values (lambda () (reverse seen))
+          (hasheq 'insert-text (lambda (ed text) (set! seen (cons text seen))))))
+
+(test-case
+ "hooks stack in registration order, and firing one wakes a plugin that declared it"
+ (fresh!)
+ (define-values (log services) (fake-writes))
+ (hook-fixture "a" "plugin-hook-a.rkt" 'before-save)
+ (hook-fixture "c" "plugin-hook-c.rkt" 'before-save)
+ ;; Neither has run yet: discovery is not activation.
+ (check-false (plugin-active? "a"))
+ (parameterize ([plugin-services services])
+   (plugin-run-hook! (make-editor (make-buffer "")) 'before-save (make-buffer "")))
+ (check-equal? (log) '("A" "C"))
+ (check-true (plugin-active? "a"))
+ (check-true (plugin-active? "c"))
+ (check-equal? (plugin-hooks) '(before-save)))
+
+(test-case
+ "a hook that raises disables its own plugin and leaves the rest running"
+ (fresh!)
+ (define-values (log services) (fake-writes))
+ (hook-fixture "b" "plugin-hook-b.rkt" 'before-save)
+ (hook-fixture "a" "plugin-hook-a.rkt" 'before-save)
+ (parameterize ([plugin-services services])
+   (plugin-run-hook! (make-editor (make-buffer "")) 'before-save (make-buffer "")))
+ (check-equal? (log) '("A"))
+ (check-false (plugin-enabled? "b"))
+ (check-true (plugin-active? "a"))
+ (define reason (for/first ([e (in-list (plugin-load-errors))] #:when (eq? (car e) "b")) (cdr e)))
+ (check-true (string-contains? reason "the b hook is broken")))
+
+(test-case
+ "a hook name has to be a symbol, and a hook has to be a procedure"
+ (fresh!)
+ (check-exn exn:fail?
+            (lambda () (register-extension! 'hook "before-save" 'me (lambda (ed) (void)))))
+ (check-exn exn:fail?
+            (lambda () (register-extension! 'hook 'before-save 'me 42))))
+
+(test-case
+ "a hook nobody registered for is a no-op"
+ (fresh!)
+ (define-values (log services) (fake-writes))
+ (parameterize ([plugin-services services])
+   (plugin-run-hook! (make-editor (make-buffer "")) 'after-save (make-buffer "")))
+ (check-equal? (log) '()))

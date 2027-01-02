@@ -8,6 +8,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/) and
 
 ### Added
 
+- Hooks fire. `after-open`, `before-save` and `after-save` are fired at the
+  points that matter, plugins hang work on them with `(hook 'name proc)`, and
+  hooks stack in registration order instead of replacing each other. Firing one
+  wakes a plugin that declared it but has not run yet, and a hook that raises
+  disables its own plugin only. `plugins/save-cleanup` is the worked example: it
+  tidies a file on the way to disk.
 - Plugins can write: `insert-text` and `replace-buffer-text` are context keys
   behind `buffer-write`, checked in the context so there is no way around them,
   and both land on the editor's own write path so a plugin's edit undoes like a
