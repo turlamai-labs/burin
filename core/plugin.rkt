@@ -1,0 +1,330 @@
+﻿#lang racket/base
+;; Plugins: a Racket package is a plugin, and the extension points are a
+;; whitelist with schema versions.
+;;
+;; The point of this module is that nothing is special: the core registers its
+;; own commands, modes and keymaps through the same registry a plugin uses, so
+;; a plugin can do exactly what the editor does. What protects the editor is
+;; not a different API, it is the list of extension points, the schema version
+;; each one carries, and the permissions a package declares up front.
+
+(provide current-plugin-api
+         extension-points
+         extension-point-schema
+         known-point?
+         register-extension!
+         extensions-of
+         extension-ref
+
+         (struct-out manifest)
+         plugin?
+         manifest-from-info
+         plugin-permitted?
+         check-permission!
+
+         (struct-out plugin)
+         register-plugin!
+         plugin-find
+         plugin-active?
+         plugin-activate!
+         plugin-deactivate!
+         plugin-ensure-active!
+         plugin-disable!
+         plugin-enabled?
+         plugin-for-extension
+         plugin-owning
+         plugin-install-hooks!
+         plugin-note-error!
+         load-module-value
+         plugins
+         plugin-load-errors
+         plugin-register-slot!
+         plugin-slots
+         plugin-slot-renderer
+         reset-plugins!)
+
+(require racket/hash
+         racket/list
+         racket/match
+         racket/string
+         "buffer.rkt"
+         "commands.rkt"
+         "modes.rkt"
+         "state.rkt")
+
+;; ---- extension points ----
+;;
+;; Every point carries a schema version. A breaking change bumps the version
+;; and the loader refuses manifests written for the old one, so a plugin never
+;; half-works against an API it was not written for.
+
+(define current-plugin-api 1)
+
+(define (extension-points)
+  ;; point -> schema version
+  (hasheq 'command 1       ; (command ...) in the shared command table
+          'keymap 1        ; (keymap ...) bound as a named keymap
+          'mode 1          ; (major-mode ...) registered for file extensions
+          'hook 1          ; (cons hook-symbol procedure)
+          'ui-slot 1       ; (cons slot-symbol renderer)
+          'service 1))     ; (cons service-symbol handler)
+
+(define (extension-point-schema point)
+  (hash-ref (extension-points) point #f))
+
+(define (known-point? point) (and (extension-point-schema point) #t))
+
+(define registry (make-hash))       ; point -> (hash id -> (cons owner value))
+
+(define (extension-key point id) (cons point id))
+
+(define (register-extension! point id owner value)
+  ;; One id per point. A second registration replaces the first, which is what
+  ;; re-evaluation in the REPL should do, and what a plugin reload relies on.
+  (unless (known-point? point)
+    (raise-arguments-error 'register-extension! "unknown extension point" 'point point))
+  (define table (hash-ref! registry point make-hash))
+  (hash-set! table id (cons owner value))
+  ;; A command or a mode extension is live the moment it is registered: the
+  ;; registry is the plugin API, not a staging area.
+  (case point
+    [(command) (register-command! value)]
+    [(mode) (register-major-mode! value)]
+    [else (void)])
+  value)
+
+(define (extensions-of point)
+  (define table (hash-ref registry point make-hash))
+  (for/list ([(id entry) (in-hash table)]) (cons id (cdr entry))))
+
+(define (extension-ref point id)
+  (define table (hash-ref registry point make-hash))
+  (define entry (hash-ref table id #f))
+  (and entry (cdr entry)))
+
+;; ---- manifests ----
+;;
+;; A manifest is the `burin-plugin` hash in a package's info.rkt. It is read
+;; without running any plugin code, so the editor can list, check permissions
+;; and refuse a plugin before a single line of it executes.
+
+(struct manifest (name version api permissions extensions entry) #:transparent)
+
+(define (manifest-from-info info)
+  (unless (hash? info) (raise-argument-error 'manifest-from-info "hash?" info))
+  (define (need key)
+    (or (hash-ref info key #f)
+        (raise-arguments-error 'manifest-from-info "missing manifest key" 'key key)))
+  (manifest (need 'name)
+            (need 'version)
+            (need 'api)
+            (hash-ref info 'permissions '())
+            (hash-ref info 'extensions '())
+            (hash-ref info 'entry #f)))
+
+;; Permissions are declared, never granted silently. The editor answers these
+;; questions itself: a package that did not ask cannot do the thing.
+(define permissions
+  (hasheq 'buffer-read 'buffer-read
+          'buffer-write 'buffer-write
+          'filesystem 'filesystem
+          'process 'process
+          'network 'network
+          'editor-state 'editor-state))
+
+(define (plugin-permitted? m permission)
+  (and (member permission (manifest-permissions m)) #t))
+
+(define (check-permission! m permission)
+  (unless (hash-has-key? permissions permission)
+    (raise-arguments-error 'check-permission! "unknown permission" 'permission permission))
+  (unless (plugin-permitted? m permission)
+    (raise-arguments-error 'check-permission!
+                           "plugin did not declare this permission"
+                           'plugin (manifest-name m)
+                           'permission permission))
+  #t)
+
+;; ---- loading ----
+;;
+;; Loading is lazy: register-plugin! records the manifest, plugin-activate!
+;; resolves the entry module. A plugin that throws is disabled with its reason
+;; kept, so the editor stays up and the user can see what happened.
+
+(struct plugin (manifest state reason) #:mutable)
+
+;; `dynamic-require` takes a module path, and an absolute file name is not one;
+;; a `(file ...)` path is. One helper, used for plugin entries and for init.
+(define (load-module-value path name)
+  (dynamic-require
+   (if (relative-path? path)
+       path
+       (list 'file (string-replace (path->string (simplify-path path)) "\\" "/")))
+   name))
+
+(define plugins-table (make-hash))  ; name -> plugin
+(define load-errors '())
+
+;; ---- ui slots ----
+;;
+;; A slot is a panel a plugin can paint: the plugin supplies a function from the
+;; editor to text, and the editor decides where the text goes. Slots live in the
+;; registry like every other extension, so the owner is known and resetting the
+;; plugins forgets them together with everything else.
+
+(define (plugin-register-slot! owner name renderer)
+  (unless (symbol? name)
+    (raise-arguments-error 'slot! "a slot name is a symbol" 'name name))
+  (unless (procedure? renderer)
+    (raise-arguments-error 'slot! "a slot renderer is a procedure of the editor" 'name name))
+  (register-extension! 'ui-slot name owner renderer))
+
+(define (slot-table) (hash-ref registry 'ui-slot make-hash))
+
+(define (plugin-slots)
+  ;; Sorted by name, each entry (list name owner): what `M-x panels` shows and
+  ;; what TAB completes against.
+  (sort (for/list ([(id entry) (in-hash (slot-table))]) (list id (car entry)))
+        string<? #:key (lambda (e) (symbol->string (car e)))))
+
+(define (plugin-slot-renderer name)
+  (define entry (hash-ref (slot-table) name #f))
+  (and entry (cdr entry)))
+
+(define (plugins) (sort (hash-values plugins-table) string<? #:key (lambda (p) (manifest-name (plugin-manifest p)))))
+
+(define (plugin-find name) (hash-ref plugins-table name #f))
+
+(define (plugin-enabled? name)
+  (define p (plugin-find name))
+  (and p (eq? (plugin-state p) 'enabled)))
+
+(define (plugin-active? name)
+  (define p (plugin-find name))
+  (and p (eq? (plugin-state p) 'active)))
+
+(define (plugin-load-errors) (reverse load-errors))
+
+(define (register-plugin! m)
+  (define name (manifest-name m))
+  (when (plugin-find name)
+    (raise-arguments-error 'register-plugin! "a plugin with this name is already registered" 'name name))
+  (cond
+    [(not (= (manifest-api m) current-plugin-api))
+     (define p (plugin m 'disabled
+                       (format "plugin targets API ~a, editor is at ~a"
+                               (manifest-api m) current-plugin-api)))
+     (hash-set! plugins-table name p)
+     (set! load-errors (cons (cons name (plugin-reason p)) load-errors))
+     p]
+    [else
+     (define p (plugin m 'enabled #f))
+     (hash-set! plugins-table name p)
+     p]))
+
+(define (plugin-disable! name reason)
+  (define p (plugin-find name))
+  (when p
+    (set-plugin-state! p 'disabled)
+    (set-plugin-reason! p reason)
+    (set! load-errors (cons (cons name reason) load-errors))
+    (void)))
+
+(define (plugin-note-error! name reason)
+  ;; A manifest that cannot even be read has no plugin record yet; the report
+  ;; is where it belongs.
+  (set! load-errors (cons (cons name reason) load-errors))
+  (void))
+
+(define (plugin-deactivate! name)
+  (define p (plugin-find name))
+  (when (and p (eq? (plugin-state p) 'active))
+    (set-plugin-state! p 'enabled)))
+
+(define (plugin-activate! name)
+  ;; Runs the plugin's activate function. Anything it registers goes through
+  ;; register-extension!, so the registry knows the owner and can name it later.
+  (define p (plugin-find name))
+  (cond
+    [(not p) (raise-arguments-error 'plugin-activate! "no such plugin" 'name name)]
+    [(not (eq? (plugin-state p) 'enabled)) p]
+    [else
+     (define m (plugin-manifest p))
+     (define entry (manifest-entry m))
+     (cond
+       [(not entry)
+        (plugin-disable! name "manifest has no entry module")
+        p]
+       [else
+        (with-handlers ([exn:fail? (lambda (e)
+                                     (plugin-disable! name (exn-message e))
+                                     p)])
+          (define ns (load-module-value entry 'activate))
+          (define ctx (make-context m))
+          (ns ctx)
+          (set-plugin-state! p 'active)
+          (set-plugin-reason! p #f)
+          p)])]))
+
+(define (plugin-ensure-active! name)
+  ;; The lazy path: a hook, keymap or command lookup activates on first use.
+  (define p (plugin-find name))
+  (and p (eq? (plugin-state p) 'enabled) (plugin-activate! name))
+  (plugin-active? name))
+
+(define (plugin-for-extension point id)
+  ;; Which plugin put this id in the registry. The registry knows owners, so a
+  ;; failure can name the plugin instead of the editor.
+  (define entry (hash-ref (hash-ref registry point make-hash) id #f))
+  (and entry (car entry)))
+
+(define (plugin-owning point id)
+  ;; Which plugin *declared* this id in its manifest. That is what the lazy
+  ;; path needs: a command nobody registered yet still has a declared owner.
+  (for/first ([p (in-list (plugins))]
+              #:when (member (cons point id) (manifest-extensions (plugin-manifest p))))
+    (manifest-name (plugin-manifest p))))
+
+(define (plugin-install-hooks!)
+  ;; A command named by a manifest but not yet registered is a plugin that has
+  ;; not run: wake it, then let dispatch find the command it just registered.
+  (command-activate-hook
+   (lambda (name)
+     (define owner (plugin-owning 'command name))
+     (when owner (plugin-ensure-active! owner))))
+  (void))
+
+(define (reset-plugins!)
+  (hash-clear! plugins-table)
+  (hash-clear! registry)
+  (command-activate-hook #f)
+  (set! load-errors '()))
+
+;; The context a plugin receives. It is deliberately small: the constructors it
+;; needs to build an extension, registration, a permission check and one way to
+;; report. A plugin therefore requires nothing from the editor's internals — it
+;; talks to this hash, which is the versioned API.
+(define (make-context m)
+  (hasheq 'api current-plugin-api
+          'name (manifest-name m)
+          'register (lambda (point id value)
+                      (register-extension! point id (manifest-name m) value))
+          'command (lambda (name proc documentation)
+                     (command name proc documentation (manifest-name m)))
+          'mode (lambda (name label extensions)
+                  (major-mode name label #f extensions #f))
+          'slot (lambda (name renderer)
+                  (plugin-register-slot! (manifest-name m) name renderer))
+          ;; Reading is a permission, not a convenience: a plugin that did not
+          ;; declare buffer-read gets an error, not text.
+          'read-buffer (lambda (ed)
+                         (check-permission! m 'buffer-read)
+                         (buffer-text (editor-current-buffer ed)))
+          'buffer-names (lambda (ed)
+                          (check-permission! m 'buffer-read)
+                          (map buffer-name (editor-buffers ed)))
+          'echo (lambda (ed text) (editor-echo ed text))
+          'permitted? (lambda (perm) (plugin-permitted? m perm))
+          'require-permission! (lambda (perm) (check-permission! m perm))))
+
+

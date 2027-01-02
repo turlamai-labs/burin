@@ -1,0 +1,832 @@
+﻿#lang racket/base
+;; Behavior tests for the modal grammar and the command layer, driven through
+;; the same key entry point the page uses.
+
+(require rackunit
+         racket/file
+         racket/list
+         racket/path
+         racket/runtime-path
+         racket/string
+         racket/system
+         "../../core/buffer.rkt"
+         "../../core/commands.rkt"
+         "../../core/editor.rkt"
+         "../../core/frame.rkt"
+         "../../core/git.rkt"
+         "../../core/keys.rkt"
+         "../../core/plugin.rkt"
+         "../../core/session.rkt"
+         "../../core/state.rkt"
+         "../../core/terminal.rkt"
+         "../../core/tree.rkt")
+
+(define (new-ed [text ""])
+  (make-burin-editor (make-buffer text #:name "test")))
+
+(define (keys! ed . ks)
+  (for ([k (in-list ks)]) (editor-key-string! ed k))
+  (void))
+
+(define (text ed) (buffer-text (editor-current-buffer ed)))
+(define (point ed) (buffer-point (editor-current-buffer ed)))
+(define (col ed) (cdr (point ed)))
+(define (line ed) (car (point ed)))
+
+(test-case
+ "insert mode types text and escape returns to normal"
+ (define ed (new-ed ""))
+ (keys! ed "i" "h" "e" "l" "l" "o" "escape")
+ (check-equal? (text ed) "hello")
+ (check-equal? (point ed) (cons 0 4)))
+
+(test-case
+ "a appends after the cursor and A at the line end"
+ (define ed (new-ed "abc"))
+ (keys! ed "a" "X" "escape")
+ (check-equal? (text ed) "aXbc")
+ (keys! ed "A" "Y" "escape")
+ (check-equal? (text ed) "aXbcY"))
+
+(test-case
+ "o opens a line below and O above"
+ (define ed (new-ed "abc"))
+ (keys! ed "o" "x" "escape")
+ (check-equal? (text ed) "abc\nx")
+ (keys! ed "O" "y" "escape")
+ (check-equal? (text ed) "abc\ny\nx"))
+
+(test-case
+ "x deletes under the cursor and 3x deletes three"
+ (define ed (new-ed "abcdef"))
+ (keys! ed "x")
+ (check-equal? (text ed) "bcdef")
+ (keys! ed "3" "x")
+ (check-equal? (text ed) "ef"))
+
+(test-case
+ "X deletes before the cursor"
+ (define ed (new-ed "abcdef"))
+ (keys! ed "l" "l" "X")
+ (check-equal? (text ed) "acdef"))
+
+(test-case
+ "dw deletes a word and d dollar deletes to the line end"
+ (define ed (new-ed "one two three"))
+ (keys! ed "d" "w")
+ (check-equal? (text ed) "two three")
+ (keys! ed "d" "dollar")
+ (check-equal? (text ed) ""))
+
+(test-case
+ "dd removes the whole line and 2dd removes two"
+ (define ed (new-ed "a\nb\nc"))
+ (keys! ed "d" "d")
+ (check-equal? (text ed) "b\nc")
+ (keys! ed "2" "d" "d")
+ (check-equal? (text ed) ""))
+
+(test-case
+ "cw changes a word and leaves insert mode at the gap"
+ (define ed (new-ed "one two"))
+ (keys! ed "c" "w" "X" "escape")
+ (check-equal? (text ed) "Xtwo"))
+
+(test-case
+ "yy then p pastes the line below"
+ (define ed (new-ed "a\nb"))
+ (keys! ed "y" "y" "p")
+ (check-equal? (text ed) "a\na\nb"))
+
+(test-case
+ "a typing run undoes as one step"
+ (define ed (new-ed ""))
+ (keys! ed "i" "a" "b" "c" "escape")
+ (keys! ed "u")
+ (check-equal? (text ed) ""))
+
+(test-case
+ "undo and redo walk the edits"
+ (define ed (new-ed "abc"))
+ (keys! ed "x" "u")
+ (check-equal? (text ed) "abc")
+ (keys! ed "C-r")
+ (check-equal? (text ed) "bc"))
+
+(test-case
+ "visual selection deletes what it covers"
+ (define ed (new-ed "abcdef"))
+ (keys! ed "v" "l" "l" "d")
+ (check-equal? (text ed) "def"))
+
+(test-case
+ "ci( replaces the inside of parentheses"
+ (define ed (new-ed "f(a, b)"))
+ (keys! ed "f" "lparen" "c" "i" "lparen" "x" "escape")
+ (check-equal? (text ed) "f(x)"))
+
+(test-case
+ "gg and G jump to the ends of the buffer"
+ (define ed (new-ed "a\nb\nc"))
+ (keys! ed "G")
+ (check-equal? (line ed) 2)
+ (keys! ed "g" "g")
+ (check-equal? (line ed) 0))
+
+(test-case
+ "w and b move by words"
+ (define ed (new-ed "one two"))
+ (keys! ed "w")
+ (check-equal? (col ed) 4)
+ (keys! ed "b")
+ (check-equal? (col ed) 0))
+
+(test-case
+ "emacs keys still work in normal mode"
+ (define ed (new-ed "abcdef"))
+ (keys! ed "C-e")
+ (check-equal? (col ed) 6)
+ (keys! ed "C-a")
+ (check-equal? (col ed) 0))
+
+(test-case
+ "search finds the next occurrence"
+ (define ed (new-ed "alpha beta alpha"))
+ (keys! ed "slash" "a" "l" "p" "h" "a" "return")
+ (check-equal? (col ed) 11))
+
+(test-case
+ "ex write saves the file and clears the modified flag"
+ (define path (make-temporary-file "burin-~a.txt"))
+ (define ed (make-burin-editor (make-buffer "hello" #:name "tmp" #:path path)))
+ (keys! ed "x")
+ (check-true (buffer-modified? (editor-current-buffer ed)))
+ (editor-execute-ex! ed (format "w ~a" (path->string path)))
+ (check-equal? (file->string path) "ello")
+ (check-false (buffer-modified? (editor-current-buffer ed))))
+
+(test-case
+ "ex goto moves to a line"
+ (define ed (new-ed "a\nb\nc"))
+ (editor-execute-ex! ed "3")
+ (check-equal? (line ed) 2))
+
+(test-case
+ "ex replace rewrites every occurrence"
+ (define ed (new-ed "a b a b a"))
+ (editor-execute-ex! ed "%s/a/x/g")
+ (check-equal? (text ed) "x b x b x"))
+
+(test-case
+ "counts work with motions used as operators"
+ (define ed (new-ed "one two three four"))
+ (keys! ed "2" "d" "w")
+ (check-equal? (text ed) "three four"))
+
+(test-case
+ "J joins the next line with one space"
+ (define ed (new-ed "a\n   b"))
+ (keys! ed "J")
+ (check-equal? (text ed) "a b"))
+
+(test-case
+ "revert-buffer reloads the file and clears the modified flag"
+ (define path (make-temporary-file "burin-revert-~a.txt"))
+ (call-with-output-file path #:exists 'truncate (lambda (out) (display "one\ntwo\n" out)))
+ (define ed (make-burin-editor (make-buffer "gone" #:name "r.txt" #:path path)))
+ (buffer-insert! (editor-current-buffer ed) 0 0 "edit ")
+ (check-true (buffer-modified? (editor-current-buffer ed)))
+ (run-command ed 'revert-buffer)
+ (check-equal? (text ed) "one\ntwo\n")
+ (check-false (buffer-modified? (editor-current-buffer ed))))
+
+(test-case
+ "open-at-point follows a search result line"
+ (define dir (make-temporary-file "burin-open-~a" 'directory))
+ (define file (build-path dir "hit.txt"))
+ (call-with-output-file file #:exists 'truncate
+   (lambda (out) (display "a\nb\nneedle\n" out)))
+ (define ed (new-ed "hit.txt:3: needle"))
+ (editor-option-set! ed 'search-root dir)
+ (run-command ed 'open-at-point)
+ (check-equal? (buffer-name (editor-current-buffer ed)) "hit.txt")
+ (check-equal? (line ed) 2))
+
+(test-case
+ "open-at-point follows a git status line, and says so otherwise"
+ (define dir (make-temporary-file "burin-open-git-~a" 'directory))
+ (define file (build-path dir "changed.txt"))
+ (call-with-output-file file #:exists 'truncate (lambda (out) (display "x" out)))
+ (define ed (new-ed " M changed.txt"))
+ (editor-option-set! ed 'search-root dir)
+ (run-command ed 'open-at-point)
+ (check-equal? (buffer-name (editor-current-buffer ed)) "changed.txt")
+ (define quiet (new-ed "nothing to see"))
+ (run-command quiet 'open-at-point)
+ (check-true (string-contains? (editor-last-message quiet) "No file")))
+
+(test-case
+ "list-buffers names every buffer once"
+ (define ed (new-ed ""))
+ (run-command ed 'list-buffers)
+ (check-equal? (buffer-name (editor-current-buffer ed)) "*Buffers*")
+ (check-true (string-contains? (text ed) "test"))
+ (run-command ed 'list-buffers)
+ (check-equal? (length (filter (lambda (b) (string=? (buffer-name b) "*Buffers*"))
+                                (editor-buffers ed)))
+               1))
+
+(test-case
+ "C-x 2 splits into two stacked panes"
+ (define ed (make-burin-editor (make-buffer "one\ntwo\nthree" #:name "test") #:height 12))
+ (keys! ed "C-x" "2")
+ (check-equal? (length (editor-panes ed)) 2)
+ (define panes (editor-panes ed))
+ (check-equal? (map (lambda (r) (list-ref r 1)) panes) '(0 0))
+ (check-equal? (list-ref (car panes) 2) 0)
+ ;; The second pane starts below the first, and neither exceeds the grid.
+ (check-equal? (list-ref (cadr panes) 2) (list-ref (car panes) 4))
+ (check-equal? (+ (list-ref (cadr panes) 2) (list-ref (cadr panes) 4)) 11)
+ ;; The new window is active, so C-x o comes back to the first one.
+ (check-true (eq? (editor-cur-window ed) (cadr (editor-windows ed))))
+ (keys! ed "C-x" "o")
+ (check-true (eq? (editor-cur-window ed) (car (editor-windows ed)))))
+
+(test-case
+ "C-x 3 splits side by side and the panes share the width"
+ (define ed (make-burin-editor (make-buffer "x" #:name "test") #:width 40 #:height 10))
+ (keys! ed "C-x" "3")
+ (define panes (editor-panes ed))
+ (check-equal? (length panes) 2)
+ (check-equal? (+ (list-ref (car panes) 3) 1 (list-ref (cadr panes) 3)) 40)
+ (check-equal? (map (lambda (r) (list-ref r 2)) panes) '(0 0)))
+
+(test-case
+ "each pane shows its own buffer, and only the active one draws a cursor"
+ (define ed (make-burin-editor (make-buffer "same text" #:name "left") #:width 40 #:height 10))
+ (keys! ed "C-x" "2")
+ (editor-open-file! ed (make-temporary-file "burin-pane-~a.txt"))
+ (check-equal? (length (editor-panes ed)) 2)
+ (define buffers (map (lambda (r) (window-buffer (car r))) (editor-panes ed)))
+ (check-false (eq? (car buffers) (cadr buffers)))
+ (define frame (render-frame ed))
+ (define cursors (filter (lambda (r) (string=? (hash-ref r 'attr) "cursor"))
+                         (hash-ref frame 'runs)))
+ (check-equal? (length cursors) 1))
+
+(test-case
+ "C-x 0 and C-x 1 close windows, but the last one stays"
+ (define ed (make-burin-editor (make-buffer "x" #:name "test") #:height 10))
+ (keys! ed "C-x" "0")
+ (check-equal? (length (editor-windows ed)) 1)
+ (check-true (string-contains? (editor-last-message ed) "Only one"))
+ (keys! ed "C-x" "2")
+ (keys! ed "C-x" "2")
+ (check-equal? (length (editor-windows ed)) 3)
+ (keys! ed "C-x" "1")
+ (check-equal? (length (editor-windows ed)) 1)
+ (keys! ed "C-x" "3")
+ (keys! ed "C-x" "0")
+ (check-equal? (length (editor-panes ed)) 1))
+
+(test-case
+ "a pane can be resized, and never past its neighbour"
+ (define ed (make-burin-editor (make-buffer "x" #:name "test") #:width 100 #:height 20))
+ (define (widths) (map (lambda (r) (list-ref r 3)) (editor-panes ed)))
+ (define (heights) (map (lambda (r) (list-ref r 4)) (editor-panes ed)))
+ (run-command ed 'split-window-right)
+ (check-equal? (widths) '(50 49))
+ ;; The split's second pane is the current one, so it is the one that grows.
+ (keys! ed "C-x" "}")
+ (check-equal? (widths) '(49 50))
+ (run-command ed 'enlarge-window-horizontally 4)
+ (check-equal? (widths) '(45 54))
+ (check-equal? (editor-last-message ed) "Enlarged by 4 cells")
+ (run-command ed 'shrink-window-horizontally 2)
+ (check-equal? (widths) '(47 52))
+ (check-equal? (editor-last-message ed) "Shrank by 2 cells")
+ ;; There is no vertical split, so there are no rows to take.
+ (run-command ed 'enlarge-window)
+ (check-equal? (editor-last-message ed) "No pane to take rows from")
+ (run-command ed 'delete-window)
+ (run-command ed 'split-window-below)
+ (check-equal? (heights) '(10 9))
+ (run-command ed 'enlarge-window 3)
+ (check-equal? (heights) '(7 12))
+ (run-command ed 'shrink-window 4)
+ (check-equal? (heights) '(11 8))
+ ;; The neighbour only has so much: asking for all of it is refused.
+ (run-command ed 'shrink-window 100)
+ (check-equal? (editor-last-message ed) "No rows to give")
+ (check-equal? (heights) '(11 8)))
+
+(test-case
+ "M-x project-tree shows the tree beside the code and open-at-point follows it"
+ (define dir (make-temporary-file "burin-tree-ed-~a" 'directory))
+ (make-directory* (build-path dir "core"))
+ (define file (build-path dir "core" "one.rkt"))
+ (call-with-output-file file #:exists 'truncate (lambda (out) (display "hello\n" out)))
+ (parameterize ([current-directory dir])
+   (define ed (new-ed "code"))
+   (run-command ed 'project-tree)
+   (check-equal? (length (editor-windows ed)) 2)
+   ;; Focus stays on the code pane; the tree is the other window.
+   (check-equal? (buffer-name (editor-current-buffer ed)) "test")
+   (define tree-win (findf (lambda (w) (string=? (buffer-name (window-buffer w)) "*Tree*"))
+                           (editor-windows ed)))
+   (check-true (and tree-win #t))
+   (define tree (window-buffer tree-win))
+   (check-true (string-contains? (buffer-text tree) "  one.rkt"))
+   ;; Walking to it and opening the line under point opens the file.
+   (set-editor-cur-window! ed tree-win)
+   (buffer-point-set! tree 1 0)
+   (run-command ed 'open-at-point)
+   (check-equal? (buffer-name (editor-current-buffer ed)) "one.rkt")))
+
+(test-case
+ "the tree can make, rename and delete files, and says so before it deletes"
+ (define dir (make-temporary-file "burin-tree-edit-~a" 'directory))
+ (make-directory* (build-path dir "core"))
+ (define one (build-path dir "core" "one.rkt"))
+ (call-with-output-file one #:exists 'truncate (lambda (out) (display "hello\n" out)))
+ (define (type! ed text)
+   (for ([c (in-list (string->list text))]) (editor-key-string! ed (string c)))
+   (editor-key-string! ed "return"))
+ (define (retype! ed text)
+   ;; A prompt that starts with a name is edited, not overwritten: rub it out
+   ;; first, exactly as a person would.
+   (for ([_ (in-range (string-length (editor-mini-text ed)))]) (editor-key-string! ed "backspace"))
+   (type! ed text))
+ (define (tree-window ed)
+   (findf (lambda (w) (string=? (buffer-name (window-buffer w)) "*Tree*")) (editor-windows ed)))
+ (define (point-at! ed rel)
+   ;; Walk the tree to the row that names rel, since rows move when it changes.
+   (define rows (editor-option-ref ed 'tree-rows '()))
+   (define i (index-of (map car rows) rel))
+   (check-not-false i)
+   (buffer-point-set! (window-buffer (tree-window ed)) i 0))
+ (parameterize ([current-directory dir])
+   (define ed (new-ed "code"))
+   (editor-open-file! ed one)
+   (run-command ed 'project-tree)
+   ;; A new file is made where the row says, and opens.
+   (set-editor-cur-window! ed (tree-window ed))
+   (run-command ed 'tree-new-file)
+   ;; The prompt starts inside the row's directory, so the name alone is enough.
+   (check-equal? (editor-mini-text ed) "core/")
+   (type! ed "two.rkt")
+   (check-true (file-exists? (build-path dir "core" "two.rkt")))
+   (check-equal? (buffer-name (editor-current-buffer ed)) "two.rkt")
+   (check-equal? (editor-last-message ed) "Created core/two.rkt")
+   ;; Making it again is refused, in words.
+   (run-command ed 'project-tree)
+   (set-editor-cur-window! ed (tree-window ed))
+   (point-at! ed "core/two.rkt")
+   (run-command ed 'tree-rename)
+   (check-equal? (editor-mini-text ed) "two.rkt")
+   (retype! ed "core/one.rkt")
+   (check-equal? (editor-last-message ed) "core/one.rkt is already there")
+   ;; Renaming the row under point moves the file and the buffer with it.
+   (point-at! ed "core/one.rkt")
+   (run-command ed 'tree-rename)
+   (retype! ed "core/uno.rkt")
+   (check-equal? (editor-last-message ed) "Renamed core/one.rkt to core/uno.rkt")
+   (check-true (file-exists? (build-path dir "core" "uno.rkt")))
+   (define moved (findf (lambda (b) (string=? (buffer-name b) "uno.rkt")) (editor-buffers ed)))
+   (check-true (and moved #t))
+   (check-true (same-path? (buffer-path moved) (build-path dir "core" "uno.rkt")))
+   ;; Deleting asks first, and anything but yes keeps the file.
+   (point-at! ed "core/two.rkt")
+   (run-command ed 'tree-delete)
+   (type! ed "no")
+   (check-equal? (editor-last-message ed) "Kept core/two.rkt")
+   (check-true (file-exists? (build-path dir "core" "two.rkt")))
+   (run-command ed 'tree-delete)
+   (type! ed "yes")
+   (check-equal? (editor-last-message ed) "Deleted core/two.rkt")
+   (check-false (file-exists? (build-path dir "core" "two.rkt")))
+   ;; A command outside the tree does not guess at a row.
+   (set-editor-cur-window! ed (for/first ([w (in-list (editor-windows ed))]
+                                          #:when (not (string=? (buffer-name (window-buffer w)) "*Tree*")))
+                               w))
+   (run-command ed 'tree-delete)
+   (check-equal? (editor-last-message ed) "Point is not on a tree row")))
+
+(test-case
+ "a project tree redrawn after a change shows an empty directory too"
+ (define dir (make-temporary-file "burin-tree-empty-~a" 'directory))
+ (parameterize ([current-directory dir])
+   (check-equal? (tree-rows dir) '())
+   (tree-new-directory! dir "scratch")
+   (check-equal? (map car (tree-rows dir)) '("scratch"))
+   (check-equal? (tree-text (tree-rows dir)) "scratch/")))
+
+(test-case
+ "M-x outline lists definitions and open-at-point follows one"
+ (define dir (make-temporary-file "burin-outline-~a" 'directory))
+ (define file (build-path dir "one.rkt"))
+ (call-with-output-file file #:exists 'truncate
+   (lambda (out)
+     (display "#lang racket/base\n(define x 1)\n\n(define (f a)\n  a)\n" out)))
+ (parameterize ([current-directory dir])
+   (define ed (new-ed "code"))
+   (editor-open-file! ed file)
+   (run-command ed 'outline)
+   (check-equal? (editor-last-message ed) "2 definitions")
+   (define out-win (findf (lambda (w) (string=? (buffer-name (window-buffer w)) "*Outline*"))
+                          (editor-windows ed)))
+   (check-true (and out-win #t))
+   (check-equal? (buffer-text (window-buffer out-win)) "one.rkt:2: define x\none.rkt:4: define f")
+   ;; Following the second line lands on the definition, not near it.
+   (set-editor-cur-window! ed out-win)
+   (buffer-point-set! (window-buffer out-win) 1 0)
+   (run-command ed 'open-at-point)
+   (check-equal? (buffer-name (editor-current-buffer ed)) "one.rkt")
+   (check-equal? (buffer-point-line (editor-current-buffer ed)) 3)))
+
+(test-case
+ "outline answers for a buffer with no file, and for prose"
+ (define ed (new-ed "This is a note.\n"))
+ (run-command ed 'outline)
+ (check-equal? (editor-last-message ed) "0 definitions")
+ (define out-win (findf (lambda (w) (string=? (buffer-name (window-buffer w)) "*Outline*"))
+                        (editor-windows ed)))
+ (check-equal? (buffer-text (window-buffer out-win)) "No definitions in test"))
+
+(test-case
+ "a comment in a Racket file reaches the page as a coloured run"
+ (define dir (make-temporary-file "burin-hl-~a" 'directory))
+ (define path (build-path dir "hl.rkt"))
+ (call-with-output-file path #:exists 'truncate
+   (lambda (out) (display "(define x 1) ; note\n" out)))
+ (define ed (make-burin-editor (make-buffer "(define x 1) ; note\n" #:name "hl.rkt" #:path path)))
+ (define attrs (for/list ([r (in-list (hash-ref (render-frame ed) 'runs))])
+                 (hash-ref r 'attr)))
+ (check-not-false (member "comment" attrs))
+ (check-not-false (member "keyword" attrs)))
+
+(test-case
+ "opening a file remembers it, and quitting saves the session"
+ (define dir (make-temporary-file "burin-sess-~a" 'directory))
+ (putenv "BURIN_STATE" (path->string dir))
+ (define file (build-path dir "kept.rkt"))
+ (call-with-output-file file #:exists 'truncate (lambda (out) (display "(define x 1)\n" out)))
+ (define ed (new-ed "x"))
+ (editor-open-file! ed file)
+ (check-equal? (recent-load) (list (path->string (path->complete-path file))))
+ (run-command ed 'recent-files)
+ (check-equal? (buffer-name (editor-current-buffer ed)) "*Recent*")
+ (editor-quit! ed #t)
+ (check-equal? (session-load) (list (path->string (path->complete-path file)))))
+
+(test-case
+ "M-y rotates the kill ring"
+ (define ed (new-ed ""))
+ (editor-kill! ed "one")
+ (editor-kill! ed "two")
+ (run-command ed 'yank)
+ (check-equal? (text ed) "two")
+ (run-command ed 'yank-pop)
+ (check-equal? (text ed) "one")
+ (run-command ed 'yank-pop)
+ (check-equal? (text ed) "two")
+ ;; The ring wraps, like a ring should.
+ (run-command ed 'yank-pop)
+ (check-equal? (text ed) "one"))
+
+(test-case
+ "git status and diff land in buffers"
+ (when (git-executable)
+   (define dir (make-temporary-file "burin-git-ed-~a" 'directory))
+   (define (sh . args)
+     (parameterize ([current-directory dir]) (apply system*/exit-code (git-executable) args)))
+   (parameterize ([current-directory dir])
+     (sh "init" "-q")
+     (sh "config" "user.email" "test@example.com")
+     (sh "config" "user.name" "Test"))
+   (define file (build-path dir "a.txt"))
+   (call-with-output-file file #:exists 'truncate
+     (lambda (out) (display "one\n" out)))
+   (parameterize ([current-directory dir]) (sh "add" "a.txt") (sh "commit" "-q" "-m" "first"))
+   (call-with-output-file file #:exists 'truncate
+     (lambda (out) (display "two\n" out)))
+   (define ed (new-ed ""))
+   (parameterize ([current-directory dir])
+     (run-command ed 'git-status))
+   (check-equal? (buffer-name (editor-current-buffer ed)) "*Git*")
+   (check-true (string-contains? (text ed) "a.txt"))
+   (editor-open-file! ed (path->string file))
+   (run-command ed 'git-diff-buffer)
+   (check-equal? (buffer-name (editor-current-buffer ed)) "*Diff*")
+   (check-true (string-contains? (text ed) "+two"))
+   (delete-directory/files dir))
+ (void))
+
+(test-case
+ "incremental search moves point while the pattern is typed"
+ (define ed (new-ed "alpha beta alpha"))
+ (keys! ed "slash")
+ (keys! ed "b")
+ (check-equal? (col ed) 6)
+ (keys! ed "e" "t")
+ (check-equal? (col ed) 6)
+ (keys! ed "a")
+ ;; "beta" is the match; the caret sits at its start, not past it.
+ (check-equal? (col ed) 6)
+ (keys! ed "return"))
+
+(test-case
+ "escape during incremental search puts point back"
+ (define ed (new-ed "alpha beta"))
+ (keys! ed "slash" "b" "e" "escape")
+ (check-equal? (col ed) 0))
+
+(test-case
+ "goto-line and the buffer ends"
+ (define ed (new-ed "a\nb\nc\nd"))
+ (keys! ed "M-g" "g")
+ (keys! ed "3" "return")
+ (check-equal? (line ed) 2)
+ (keys! ed "M-x")
+ (for ([c (in-list '("e" "n" "d" "-" "o" "f" "-" "b" "u" "f" "f" "e" "r"))])
+   (editor-key-string! ed c))
+ (keys! ed "return")
+ (check-equal? (line ed) 3)
+ (keys! ed "M-<")
+ (check-equal? (line ed) 0))
+
+(test-case
+ "project search lists the matches and M-g n walks them"
+ (when (find-executable-path "rg")
+   (define dir (make-temporary-file "burin-project-~a" 'directory))
+   (define (spill name text)
+     (call-with-output-file (build-path dir name) #:exists 'truncate
+       (lambda (out) (display text out))))
+   (make-directory* (build-path dir ".git"))
+   (spill "one.txt" "needle here\n")
+   (spill "two.txt" "nothing\nneedle again\n")
+   (define ed (new-ed ""))
+   (parameterize ([current-directory dir])
+     (run-command ed 'project-search)
+     (for ([c (in-list '("n" "e" "e" "d" "l" "e"))]) (editor-key-string! ed c))
+     (editor-key-string! ed "return"))
+   ;; ripgrep's file order is not part of the contract, so the test only
+   ;; insists that the first match is one of the two files and that M-g n
+   ;; moves to the other one.
+   (define first-file (buffer-name (editor-current-buffer ed)))
+   (check-true (and (member first-file '("one.txt" "two.txt")) #t))
+   (check-true (string-contains? (editor-last-message ed) "matches"))
+   (run-command ed 'next-error)
+   (check-false (string=? (buffer-name (editor-current-buffer ed)) first-file))
+   (check-true (string-contains? (editor-last-message ed) "of 2"))
+   ;; Past the end there is nothing, and the message says so.
+   (run-command ed 'next-error)
+   (check-true (string-contains? (editor-last-message ed) "No more"))
+   (delete-directory/files dir))
+ (void))
+
+(test-case
+ "TAB in M-x completes a command name and runs it"
+ (define ed (new-ed ""))
+ (keys! ed "M-x")
+ (keys! ed "t" "o" "g" "tab")
+ (check-equal? (editor-mini-text ed) "toggle-line-numbers")
+ (keys! ed "return")
+ (check-true (editor-option-ref ed 'line-numbers? #f)))
+
+(test-case
+ "TAB on an ambiguous prefix completes what they share"
+ (define ed (new-ed ""))
+ (keys! ed "M-x")
+ (keys! ed "s" "a" "v" "tab")
+ (check-equal? (editor-mini-text ed) "save-")
+ (check-true (string-contains? (editor-last-message ed) "candidate")))
+
+(test-case
+ "TAB in switch-buffer completes a buffer name"
+ (define dir (make-temporary-file "burin-tab-~a" 'directory))
+ (define file (build-path dir "tabme.txt"))
+ (display "x" (open-output-file file #:exists 'truncate))
+ (define ed (new-ed ""))
+ (editor-open-file! ed (path->string file))
+ (check-equal? (buffer-name (editor-current-buffer ed)) "tabme.txt")
+ (editor-switch-buffer! ed "test")
+ (keys! ed "C-x" "b")
+ (keys! ed "t" "a" "b" "tab")
+ (check-equal? (editor-mini-text ed) "tabme.txt")
+ (keys! ed "return")
+ (check-equal? (buffer-name (editor-current-buffer ed)) "tabme.txt"))
+
+(test-case
+ "a dash is a key, not an empty modifier"
+ (define ed (new-ed ""))
+ (keys! ed "i" "-" "x" "escape")
+ (check-equal? (text ed) "-x"))
+
+(test-case
+ "the plugin list is a buffer and refreshing it does not make a second copy"
+ (define ed (new-ed ""))
+ (run-command ed 'plugin-list)
+ (check-equal? (buffer-name (editor-current-buffer ed)) "*Plugins*")
+ (define first-text (text ed))
+ (check-true (string-contains? first-text "plugin"))
+ (run-command ed 'plugin-list)
+ (check-equal? (length (filter (lambda (b) (string=? (buffer-name b) "*Plugins*"))
+                                (editor-buffers ed)))
+               1))
+
+(test-case
+ "M-x show-panel paints a plugin panel beside the code, and refresh redraws it"
+ (reset-plugins!)
+ (define shown '())
+ (plugin-register-slot! "fixture" 'stats
+                        (lambda (ed)
+                          (set! shown (cons 1 shown))
+                          (list "lines" "chars")))
+ (define ed (new-ed "a\nb"))
+ (run-command ed 'panels)
+ (check-equal? (buffer-name (editor-current-buffer ed)) "*Panels*")
+ (check-true (string-contains? (text ed) "stats"))
+ (editor-switch-buffer! ed "test")
+ ;; The minibuffer asks for a slot name, and TAB completes it.
+ (run-command ed 'show-panel)
+ (editor-key-string! ed "s")
+ (editor-key-string! ed "tab")
+ (check-equal? (editor-mini-text ed) "stats")
+ (editor-key-string! ed "return")
+ (check-equal? (buffer-name (editor-current-buffer ed)) "test")
+ (define panel-win (findf (lambda (w) (string=? (buffer-name (window-buffer w)) "*Panel: stats*"))
+                         (editor-windows ed)))
+ (check-true (and panel-win #t))
+ (check-equal? (buffer-text (window-buffer panel-win)) "lines\nchars")
+ ;; Refreshing redraws through the plugin again instead of copying the text.
+ (set-editor-cur-window! ed panel-win)
+ (run-command ed 'refresh-panel)
+ (check-equal? (length shown) 2)
+ (check-equal? (buffer-text (window-buffer panel-win)) "lines\nchars")
+ (reset-plugins!))
+
+(test-case
+ "M-x compile runs the build, keeps its output, and M-g n walks what it named"
+ (define dir (make-temporary-file "burin-compile-~a" 'directory))
+ (define target (build-path dir "broken.rkt"))
+ (call-with-output-file target #:exists 'truncate (lambda (out) (display "x\n" out)))
+ (call-with-output-file (build-path dir "printer.rkt") #:exists 'truncate
+   (lambda (out) (display "#lang racket/base\n(displayln \"broken.rkt:1: something is wrong\")\n" out)))
+ (define ed (new-ed "code"))
+ (parameterize ([current-directory dir])
+   (run-command ed 'compile)
+   ;; The minibuffer offers a default and takes what is typed.
+   (define typed "racket printer.rkt")
+   (for ([c (in-list (string->list typed))]) (editor-key-string! ed (string c)))
+   (editor-key-string! ed "return")
+   (check-equal? (buffer-name (editor-current-buffer ed)) "*Compile*")
+   (check-true (string-contains? (text ed) "something is wrong"))
+   (check-true (string-contains? (text ed) "Exited 0"))
+   ;; The diagnostic is in the one error list, and M-g n goes there.
+   (editor-switch-buffer! ed "code")
+   (run-command ed 'next-error)
+   (check-equal? (buffer-name (editor-current-buffer ed)) "broken.rkt")
+   (check-equal? (line ed) 0)
+   ;; What was run can be run again: it is offered as completion.
+   (run-command ed 'compile)
+   (editor-key-string! ed "tab")
+   (check-equal? (editor-mini-text ed) typed)))
+
+(test-case
+ "a terminal buffer shows what the program prints, and C-c C-c sends the line"
+ (define dir (make-temporary-file "burin-term-ed-~a" 'directory))
+ (define prog (build-path dir "echo.rkt"))
+ (call-with-output-file prog #:exists 'truncate
+   (lambda (out)
+     (display "#lang racket/base\n(define (say t) (displayln t) (flush-output))\n(say \"ready\")\n(let loop () (define l (read-line)) (unless (eof-object? l) (say (string-append \"got \" l)) (loop)))\n" out)))
+ (define ed (new-ed "code"))
+ (editor-option-set! ed 'terminal (terminal-spawn (list "racket" (path->string prog)) dir))
+ (editor-option-set! ed 'terminal-reported? #f)
+ (editor-show-buffer! ed "*Terminal*" "")
+ (check-true (editor-terminal-live? ed))
+ ;; The frame path polls; the test polls the same way.
+ (define (settle! needle)
+   (let loop ([i 0])
+     (editor-poll-terminal! ed)
+     (define b (for/first ([b (in-list (editor-buffers ed))]
+                           #:when (string=? (buffer-name b) "*Terminal*"))
+                  b))
+     (cond
+       [(string-contains? (buffer-text b) needle) (void)]
+       [(>= i 200) (error 'settle! "no ~a in ~s" needle (buffer-text b))]
+       [else (sleep 0.03) (loop (add1 i))])))
+ (settle! "ready")
+ (check-true (string-contains? (text ed) "ready"))
+ ;; Type a line and submit it the documented way.
+ (buffer-goto-buffer-end! (editor-current-buffer ed))
+ (buffer-insert! (editor-current-buffer ed)
+                 (car (buffer-point (editor-current-buffer ed)))
+                 (cdr (buffer-point (editor-current-buffer ed)))
+                 "ping\n")
+ (buffer-point-set! (editor-current-buffer ed)
+                    (for/first ([i (in-range (buffer-line-count (editor-current-buffer ed)))]
+                                #:when (string=? "ping" (buffer-line (editor-current-buffer ed) i)))
+                      i)
+                    0)
+ (keys! ed "C-c" "C-c")
+ (check-true (string-contains? (editor-last-message ed) "Sent: ping"))
+ (settle! "got ping")
+ (terminal-close! (editor-option-ref ed 'terminal #f)))
+
+(test-case
+ "the REPL is a command, next to the terminal it runs in"
+ (check-true (command-exists? 'racket-repl))
+ (check-true (string-contains? (command-doc 'racket-repl) "REPL")))
+
+(define-runtime-path lsp-data "data")
+
+(test-case
+ "a language server answers in the editor: hover, definition, diagnostics"
+ (define dir (make-temporary-file "burin-lsp-ed-~a" 'directory))
+ (define target (build-path dir "target.rkt"))
+ (call-with-output-file target #:exists 'truncate
+   (lambda (out)
+     (display "#lang racket/base\n(define a 1)\n(define b 2)\n(define c 3)\n" out)))
+ (define source (build-path dir "a.rkt"))
+ (call-with-output-file source #:exists 'truncate
+   (lambda (out) (display "#lang racket/base\n(a)\n" out)))
+ (define ed (new-ed "code"))
+ (editor-open-file! ed source)
+ (check-equal? (buffer-name (editor-current-buffer ed)) "a.rkt")
+ (editor-option-set! ed 'lsp-command
+                     (list "racket" (path->string (build-path lsp-data "fake-lsp.rkt"))
+                           (path->string dir)))
+ ;; Hover says what the server said, in a buffer of its own.
+ (run-command ed 'lsp-hover)
+ (check-equal? (editor-last-message ed) "a value")
+ (define hover (for/first ([b (in-list (editor-buffers ed))]
+                           #:when (string=? (buffer-name b) "*Hover*"))
+                 b))
+ (check-true (string-contains? (buffer-text hover) "a value"))
+ ;; Definition opens the file the server named, at the line it named.
+ (run-command ed 'lsp-definition)
+ (check-equal? (buffer-name (editor-current-buffer ed)) "target.rkt")
+ (check-equal? (buffer-point-line (editor-current-buffer ed)) 2)
+ ;; What the server published along the way is the editor's error list.
+ (run-command ed 'lsp-diagnostics)
+ (define diags (for/first ([b (in-list (editor-buffers ed))]
+                           #:when (string=? (buffer-name b) "*Diagnostics*"))
+                 b))
+ (check-true (string-contains? (buffer-text diags) "a.rkt:2:1: this name means nothing"))
+ ;; And it is a place to go: M-g n lands on the line the server counted from
+ ;; zero and this editor counts from one.
+ (run-command ed 'next-error)
+ (check-equal? (buffer-name (editor-current-buffer ed)) "a.rkt")
+ (check-equal? (buffer-point-line (editor-current-buffer ed)) 1)
+ ;; The server is a program, so the test stops it rather than leaking it.
+ (run-command ed 'lsp-stop))
+
+(test-case
+ "occur lists this buffer's lines, and M-g n walks them without a file"
+ (define ed (new-ed "#lang racket/base\n(define foo 1)\nbar\n(define baz foo)\n"))
+ (run-command ed 'occur)
+ (for ([c (in-list '("f" "o" "o"))]) (editor-key-string! ed c))
+ (editor-key-string! ed "return")
+ (check-equal? (editor-last-message ed) "2 lines")
+ ;; The list is in a buffer of its own...
+ (define occur-buffer (for/first ([b (in-list (editor-buffers ed))]
+                                 #:when (string=? (buffer-name b) "*Occur*"))
+                       b))
+ (check-true (string-contains? (buffer-text occur-buffer) "2 lines in test"))
+ (check-true (string-contains? (buffer-text occur-buffer) "    2: (define foo 1)"))
+ ;; ...and point is back on the first match, in the buffer occur came from.
+ (check-equal? (buffer-name (editor-current-buffer ed)) "test")
+ (check-equal? (line ed) 1)
+ (run-command ed 'next-error)
+ (check-equal? (line ed) 3)
+ (run-command ed 'previous-error)
+ (check-equal? (line ed) 1)
+ ;; A pattern that is not a regexp is a message, not a crash.
+ (run-command ed 'occur)
+ (for ([c (in-list '("("))]) (editor-key-string! ed c))
+ (editor-key-string! ed "return")
+ (check-true (string-contains? (editor-last-message ed) "Not a regular expression")))
+
+(test-case
+ "a keyboard macro is the keys you typed, replayed through the same dispatch"
+ (define ed (new-ed "abcdef"))
+ (keys! ed "C-x" "(")
+ (check-true (string-contains? (editor-last-message ed) "Recording"))
+ ;; One key is enough to see the mechanism: x deletes the character under point.
+ (keys! ed "x")
+ (keys! ed "C-x" ")")
+ (check-equal? (editor-last-message ed) "Recorded 1 key")
+ (check-equal? (text ed) "bcdef")
+ (keys! ed "C-x" "e")
+ (check-equal? (text ed) "cdef")
+ ;; And a count replays it that many times.
+ (run-command ed 'call-last-kbd-macro 2)
+ (check-equal? (text ed) "ef")
+ (check-equal? (editor-last-message ed) "Ran 1 key x 2")
+ ;; A count of one is not mentioned, because there is nothing to mention.
+ (run-command ed 'call-last-kbd-macro)
+ (check-equal? (editor-last-message ed) "Ran 1 key"))
+
+
+

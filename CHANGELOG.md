@@ -6,6 +6,131 @@ The format follows [Keep a Changelog](https://keepachangelog.com/) and
 
 ## [Unreleased]
 
+### Added
+
+- `M-x outline` lists the definitions in the current buffer in `*Outline*`, one
+  line per top-level `define`, `define-values`, `define-syntax(-rule)`,
+  `struct`, `module` or `class`, as `path:line: kind name`. The list follows the
+  same shape `open-at-point` reads, so a definition is one command away, and an
+  absolute path in a panel now resolves instead of being joined onto the root.
+  A file that stops reading keeps the definitions it had.
+- The project tree edits the project: `M-x tree-new-file`, `tree-new-directory`,
+  `tree-rename` and `tree-delete` act on the row under point, with the row's own
+  directory filled in as the prompt's starting point. A name that is taken is
+  refused instead of overwritten, the root cannot be deleted, a directory delete
+  asks for `yes` in words that include what goes with it, and a rename updates the
+  path and name of any buffer visiting the file. Empty directories now appear in
+  the tree, so a directory you just made does not look missing.
+- Window resizing: `C-x ^` makes the current pane a row taller, `C-x }` and
+  `C-x {` wider and narrower, and `M-x shrink-window` shorter; a prefix count is
+  how many cells. Splits now carry a weight per child instead of dividing evenly,
+  so a pane keeps the share you gave it when the window itself changes size, and
+  a pane is never shrunk to nothing.
+- `M-x occur` lists the lines of the current buffer that match a regexp, in
+  `*Occur*` with line numbers. The list is the same one `M-g n` / `M-g p` walk,
+  and a jump stays inside the buffer it came from, so occur works in a buffer
+  that has no file at all.
+- Keyboard macros: `C-x (` starts recording, `C-x )` stops, `C-x e` replays, and
+  a count replays it that many times. The keys themselves are recorded and
+  replayed through the same dispatch, so a macro that opens the minibuffer opens
+  it again; recording is off during replay, so a macro cannot record itself.
+- Language servers: `M-x language-server` (or `BURIN_LSP`) starts one,
+  `M-x lsp-definition` goes to the file and line it names, `M-x lsp-hover` puts
+  what a name means into `*Hover*` without leaving the file, and `M-x
+  lsp-diagnostics` lists what it complains about. Diagnostics join the same error
+  list `M-g n` walks. `core/lsp.rkt` is a JSON-RPC client over pipes: framing
+  keeps a partial read for next time, URIs are percent-encoded byte by byte, and
+  the server's error stream is drained in a thread and quoted when it dies.
+- `M-x racket-repl` starts a Racket REPL in the same terminal buffer, so the
+  editor's own language is one command away.
+- `M-x terminal` starts your shell in `*Terminal*` — a real program on pipes, not
+  a reimplementation. `C-c C-c` sends the line under point; output appears as it
+  arrives. Reading is a poll taken when the frame is built (`core/terminal.rkt`),
+  so a program that is slow to print cannot stall the editor, and the page only
+  polls while a terminal is live (`live` in the frame).
+- `M-x compile` runs the project's build (make, npm test or `raco make`, offered
+  as the default) into `*Compile*`, and `M-x shell-command` runs anything else
+  into `*Shell*`. Both show the command, its output and its exit code.
+- Diagnostics are places you can go: `file:line:column: message` lines in a
+  command's output join the same list `M-g n` / `M-g p` walk, so a failed build
+  is one key away from the code. `core/run.rkt` splits a command line the way a
+  person reads it, runs the program directly, and only accepts a diagnostic when
+  the file it names is actually there.
+- Plugin panels: the `ui-slot` extension point is live. A plugin registers a
+  renderer through `(hash-ref ctx 'slot)`, `M-x show-panel <name>` paints it into
+  `*Panel: <name>*` beside the code, `M-x refresh-panel` redraws it, and
+  `M-x panels` lists the slots with their owners. `plugins/sample-stats` shows
+  one; slots live in the same registry as every other extension.
+- Plugins can read what they declared: the context now carries `read-buffer` and
+  `buffer-names`, both refused without the `buffer-read` permission.
+- The editor comes back to the files that were open: the session and the recent
+  list live in one data file under `BURIN_STATE`, are written on a quit and read
+  as data, so a broken file is an empty session rather than a crash.
+  `M-x recent-files` lists what was opened lately.
+- Syntax highlighting: comments, strings, numbers, parens and keywords are
+  coloured runs, with the dialect chosen from the file name. `core/highlight.rkt`
+  is a pure function from a line to spans and needs no parser.
+- `M-x project-tree` opens the project's files in a pane beside the code;
+  `M-x open-at-point` on a line opens that file. Skipped directories, path
+  separators and the entry cap live in `core/tree.rkt`.
+- Splits: `C-x 2` splits below, `C-x 3` splits right, `C-x o` moves to the next
+  window, `C-x 0` and `C-x 1` close one or all others. Each pane has its own mode
+  line and only the active pane draws the cursor.
+- `M-x open-at-point` follows the file named on the current line, so a line in
+  `*Search*` (`path:line: text`) or `*Git*` (` M path`) is a place you can go.
+- `M-x revert-buffer` reloads the current file from disk, and `M-x list-buffers`
+  lists every open buffer with its name, state and file.
+- Git without reimplementing git: `M-x git-status` lists the working tree in
+  `*Git*`, `M-x git-diff-buffer` shows the current file's diff in `*Diff*`.
+- `M-y` rotates the kill ring: the last yank is replaced by the kill before it,
+  wrapping around.
+- Incremental search: `/` and `?` move point while the pattern is typed, ESC
+  returns to where the search started, and accepting a match under the caret
+  steps to the next one.
+- Project search with ripgrep (`M-x project-search`): matches go into a
+  `*Search*` buffer and `M-g n` / `M-g p` walk them.
+- `M-g g` goes to a line; `M-<` and `M->` go to the ends of the buffer.
+- TAB completes in every minibuffer: `M-x` and `C-h f` complete command names,
+  `C-x b` completes buffer names, `C-x C-f` and `C-x C-w` complete paths, `:`
+  completes ex commands. An ambiguous prefix completes what the candidates
+  share and the echo area says how many are on offer.
+- `M-x plugin-list` opens a `*Plugins*` buffer with each plugin's version,
+  state, extensions, permissions and errors; `M-x describe-plugin` answers for
+  one plugin.
+- An init file (`BURIN_INIT`, else `pref-dir/burin/init.rkt`) runs once at
+  startup with options, key bindings and plugin directories in reach; a broken
+  one is reported in the echo area and skipped.
+- Plugins load from a directory (`BURIN_PLUGINS`, else `pref-dir/burin/plugins`):
+  discovery reads each `info.rkt` manifest as a literal, so no plugin code runs
+  until one of its commands is used, and activation is lazy through
+  `command-activate-hook`.
+- `plugins/sample-hello/` is a working plugin, and a test runs it.
+- The window renders the core's frame: a canvas grid painted from runs, with
+  the cursor, the mode line and the echo area part of the same grid.
+- Seven bridge routes: `api/config`, `api/frame`, `api/key`, `api/text`,
+  `api/resize`, `api/open`, `api/ping`. A keystroke answers with a diff of the
+  runs that changed; a resize or an open answers with the whole frame.
+- IME commits arrive as text through `api/text`.
+- Page tests in node (`tests/page`) for key notation and diff merging, and a
+  route-level test over HTTP (`tests/protocol-test.rkt`).
+
+### Changed
+
+- A numeric key spec (`C-x 2`) is normalized when a keymap is built or
+  consulted, so a binding written with a digit matches the key the page reports.
+- A plugin builds its extensions from the context hash (`command`, `mode`,
+  `echo`) instead of requiring `core/` modules, so the API is one versioned
+  surface rather than an import list.
+- The page no longer holds any editing state: it measures cells, paints runs,
+  forwards keys and keeps focus.
+- The gutter is the line number right-aligned, then one blank column; the
+  end-of-buffer `~` marker no longer depends on line numbers being on.
+
+### Removed
+
+- The spike's editing routes (`api/edit/*`, `api/bench/report`) and its page
+  benchmark script; the core replaced both.
+
 ## [0.1.0] - 2026-01-01
 
 - Initial release.

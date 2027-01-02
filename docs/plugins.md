@@ -1,0 +1,178 @@
+# Plugins
+
+Status: the contract below is implemented by `core/plugin.rkt` and
+`core/plugin-loader.rkt`, with `plugins/sample-hello/` as the worked example.
+The plugin manager UI and signature checking arrive with the Extensions stage.
+
+A plugin is a Racket package. There is no bespoke manifest format, no second
+language and no JavaScript bridge: a plugin ships `info.rkt` and an entry
+module, and the editor loads it from a plugin directory. Everything the core
+does is reachable through the same registry, so a plugin cannot do less than a
+built-in feature, and a built-in feature cannot cheat.
+
+## Manifest
+
+The manifest is the `burin-plugin` hash in the package's `info.rkt`. It is read
+as a **literal** — the loader parses the datum and never instantiates the file,
+so no plugin code runs during discovery:
+
+```racket
+#lang info
+(define burin-plugin
+  (hash 'name "sample-hello"
+        'version "0.1.0"
+        'api 1
+        'permissions '(editor-state)
+        'extensions (list (cons 'command 'hello))
+        'entry "main.rkt"))
+```
+
+Only literals are allowed in the manifest: `hash`/`hasheq`, `list`, `list*`,
+`cons`, `append`, `quote`, and the usual atoms. Anything else is a manifest
+error, reported like any other load failure.
+
+| Key | Meaning |
+| --- | --- |
+| `name` | Unique. A second registration of the same name is an error. |
+| `version` | The package's own version, shown in the plugin list. |
+| `api` | The extension API the plugin was written against. |
+| `permissions` | What the plugin may do; the editor refuses anything else. |
+| `extensions` | What the plugin intends to register, for the plugin list. |
+| `entry` | Module that provides `activate`, relative to the package. |
+
+## What `activate` gets
+
+`activate` receives one hash. It is the versioned API: a plugin needs nothing
+from the editor's internals, and does not `require` any `core/` module.
+
+| Key | Value |
+| --- | --- |
+| `api` | The API version, so a plugin can assert what it was written for. |
+| `name` | The plugin's own name, for owners and messages. |
+| `register` | `(point id value)` — the only way in. |
+| `command` | `(name proc documentation)` → a `command` struct owned by this plugin. |
+| `mode` | `(name label extensions)` → a `major-mode`. |
+| `echo` | `(ed text)` — the echo area, the only output a plugin gets today. |
+| `slot` | `(name renderer)` — paint a panel; see `ui-slot` below. |
+| `read-buffer` | `(ed)` → the current buffer's text; needs `buffer-read`. |
+| `buffer-names` | `(ed)` → names of the open buffers; needs `buffer-read`. |
+| `permitted?` | `(permission)` → boolean. |
+| `require-permission!` | `(permission)` — raises unless the manifest declared it. |
+
+```racket
+(define (activate ctx)
+  ((hash-ref ctx 'require-permission!) 'editor-state)
+  ((hash-ref ctx 'register) 'command 'hello
+   ((hash-ref ctx 'command) 'hello
+    (lambda (ed arg) ((hash-ref ctx 'echo) ed "Hello."))
+    "Say hello.")))
+```
+
+## Extension points
+
+The point list is a whitelist and every point carries a schema version. A
+breaking change bumps the version; a manifest written for another version is
+refused rather than half-loaded.
+
+| Point | Schema | Value |
+| --- | --- | --- |
+| `command` | 1 | a `command` struct; goes live in the command table at once |
+| `keymap` | 1 | a named `keymap`, bindable from settings |
+| `mode` | 1 | a `major-mode`, registered for its file extensions |
+| `hook` | 1 | `(cons hook-symbol procedure)` |
+| `ui-slot` | 1 | `(cons slot-symbol renderer)`, text for a panel |
+| `service` | 1 | `(cons service-symbol handler)`, long-running work |
+
+Registering the same id twice replaces the first value. That is what REPL
+re-evaluation and plugin reload need, and it keeps `where-is` honest.
+
+### Panels: the `ui-slot` point
+
+A plugin does not draw. It hands the editor a function from the editor to text,
+and the editor decides where the text goes: `M-x show-panel <name>` renders it
+into `*Panel: <name>*` in the other window, the same way the project tree
+opens, and `M-x refresh-panel` redraws from inside the panel. The renderer
+returns a string or a list of lines; an error is caught and shown as
+`Panel error: ...` in that panel only.
+
+```racket
+(define (activate ctx)
+  ((hash-ref ctx 'require-permission!) 'buffer-read)
+  ((hash-ref ctx 'slot) 'stats
+   (lambda (ed)
+     (list (format "bytes  ~a" (string-length ((hash-ref ctx 'read-buffer) ed)))))))
+```
+
+`M-x panels` lists what is on offer, with the owning plugin, and TAB in
+`show-panel` completes slot names. `plugins/sample-stats` is a working example.
+Two properties are deliberate: a plugin that never draws costs nothing until its
+slot is asked for, and a slot lives in the same registry as every other
+extension, so `reset-plugins!` forgets it with the rest.
+
+## Permissions
+
+Declared in the manifest, checked at use, default deny:
+
+`buffer-read`, `buffer-write`, `filesystem`, `process`, `network`,
+`editor-state`.
+
+`check-permission!` raises when the permission was not declared, so a plugin
+that grows a new capability has to say so in its `info.rkt` before it can run.
+The declaration is visible in the plugin list, which is the point: the user can
+see what a package asked for before trusting it.
+
+## Where plugins are found
+
+`BURIN_PLUGINS` if set, otherwise `(find-system-path 'pref-dir)/burin/plugins`.
+Every subdirectory with an `info.rkt` whose first line is `#lang info` is a
+package; anything else is ignored. A package that fails to read is recorded in
+`plugin-load-errors` and the rest still load.
+
+`BURIN_PLUGINS=<checkout>/plugins raco run main.rkt` runs the editor with the
+sample plugin, and `M-x hello` proves the whole path end to end.
+
+## Loading, failure and trust
+
+- `M-x plugin-list` opens `*Plugins*`: each plugin's version, state, declared
+  extensions and whether it has errors; `M-x describe-plugin` answers for one.
+- Discovery reads manifests only. Nothing runs.
+- Activation is lazy: the first `M-x`, keystroke or hook that resolves to a
+  command a manifest declares wakes that plugin, which registers its
+  extensions, and then the command runs. `plugin-install-hooks!` installs that
+  path into `command-activate-hook`.
+- A plugin that raises during activation is disabled, its message is kept in
+  `plugin-load-errors`, and the editor keeps running. A broken plugin must not
+  cost the buffer.
+- Trust tiers, by the same order as the family: built-in (ships with the
+  editor), signed (published by the maintainer), community (anything else).
+  The Extensions stage adds signature checking and the sandbox; until then a
+  plugin is ordinary Racket code and is trusted like a package install.
+
+## Settings
+
+One init file, `BURIN_INIT` or `(find-system-path 'pref-dir)/burin/init.rkt`,
+run once at startup. It is Racket, not a configuration language, because every
+choice the editor offers is already an option, a command or a key binding:
+
+```racket
+#lang racket/base
+(provide init)
+(define (init ctx)
+  ((hash-ref ctx 'set-option!) 'line-numbers? #t)
+  ((hash-ref ctx 'bind-key!) "C-c t" "toggle-line-numbers")
+  ((hash-ref ctx 'discover-plugins!) (list "/home/me/burin-plugins")))
+```
+
+The context keys are `editor`, `set-option!`, `bind-key!`, `register-plugin!`,
+`discover-plugins!`, `plugin-dirs` and `command`. A missing init file is
+normal; a broken one is reported in the echo area as `init: …` and skipped.
+
+## What is deliberately not here
+
+- No plugin interplay with the keystroke path: typing-time work must fit the
+  p99 budget from the spike, otherwise it is a `service` and runs off the
+  keystroke path.
+- No configuration language: settings are Racket, because the editor is a
+  Racket program.
+- No per-plugin UI toolkit: plugins render through `ui-slot` on the same grid
+  the core renders, so three platforms keep one layout engine.

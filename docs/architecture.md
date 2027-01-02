@@ -1,6 +1,8 @@
 # Architecture
 
-Status: proposed, pending the latency result (see README).
+Status: the core is implemented (`core/`, tests in `tests/core`) and the window
+runs on it: the page paints the frame the core renders and forwards keys
+(`main.rkt`, `public/`). See `docs/plugins.md` for the extension contract.
 
 ## Model
 
@@ -49,6 +51,293 @@ which render as SVG or HTML instead of `racket/gui` snips.
 
 ## Open questions
 
-- Frame encoding for the renderer (compact text or binary).
-- IME composition in the grid model.
-- Windows host loop latency: see the Glaze issue linked in the README.
+- IME composition in the grid model: the page commits composed text through
+  `api/text` after `compositionend`, and the core inserts it as text; selecting
+  candidates and the preedit underline are still the browser's rendering, not
+  the grid's.
+- Windows host loop latency: the Glaze pump fixes (glaze #288 Windows, #295
+  macOS) are still open upstream, so the p99 budget is measured, not met.
+
+## Frame encoding
+
+Decided: the core renders a grid of cells and sends runs, not cells. A run is
+`{y, x, text, attr}` in JSON, and each keystroke sends only the runs that
+changed plus the cursor. A plain line is one run, so the bridge cost tracks the
+number of changed stretches, not the screen size. The cursor, the mode line and
+the echo area are part of the same grid.
+
+`attr` is one of `default`, `cursor`, `mode-line`, `gutter`, `echo`. A run is
+painted whole, so a run whose attribute changed repaints its text too.
+
+## Window and the bridge
+
+`main.rkt` owns the routes; the page owns nothing but pixels and the keyboard:
+
+| Route | Called on | Answers |
+| --- | --- | --- |
+| `GET api/config` | load | grid size, mode, transport |
+| `POST api/resize {width,height}` | load and window resize | the whole frame |
+| `POST api/key {spec}` | every keystroke | the diff |
+| `POST api/text {s}` | IME commit | the diff |
+| `POST api/open {path}` | open a file | the whole frame |
+| `GET api/frame` | forced repaint | the whole frame |
+| `GET api/ping` | latency probe | a timestamp |
+
+The size the page asks for is in cells, worked out from the cell width it
+measures; the window size in pixels never reaches the core. Anything that can
+make every previously sent run wrong — a resize, an open — answers with
+`full: true` instead of a diff.
+
+Key notation travels as the core's own (`C-x`, `M-x`, `escape`, `space`, `中`),
+never as a browser key code, so the page cannot disagree with the core about
+what a chord is. The page's three modules carry the parts that can be tested
+without a browser: `keys.js` (event to notation), `runs.js` (how a diff merges
+into the screen), `grid.js` (measuring cells, painting, focus, IME).
+
+Cell width is the core's table (`core/width.rkt`), mirrored in `grid.js`: a CJK
+character occupies two cells and a zero-width mark none. If the two tables
+disagree, the row drifts after the first wide character, so a change to one is
+a change to the other.
+
+## Session and recent files
+
+The files that were open, and the ones opened lately, live in one data file under
+`BURIN_STATE` (default: `pref-dir/burin`, next to `init.rkt`). The file is read,
+never loaded: a truncated or hand-broken file is an empty session, not a crash.
+The session is written on a quit the user asked for, so a crash leaves the
+previous session intact; `restore-session?` in an init file turns the restore
+off, and `M-x recent-files` lists what has been opened.
+
+## Highlighting
+
+Colour is an attribute per run, so it costs the page nothing: `core/highlight.rkt`
+returns the spans of a line that are not plain text — comments, strings,
+numbers, parens and a keyword list — and the renderer paints them over the plain
+line at the columns the tabs actually put them in. A language is chosen from the
+file name and only decides comment syntax, whether `'` starts a string, and which
+keywords are in play; one keyword table serves every dialect, because a lisp word
+that is also a C word costs nothing to colour twice.
+
+There is deliberately no parser here: a half-typed string must not paint the rest
+of the file, and a full grammar per language belongs in a plugin, not in the
+renderer.
+
+## Project tree
+
+`M-x project-tree` puts the project's files in a pane beside the code. The tree
+is a buffer of indented names, and the row it came from is kept in the editor's
+options, so `M-x open-at-point` on a line opens the file that line names instead
+of guessing from a basename. `core/tree.rkt` is a pure function from a directory
+to rows: skipped directories (`.git`, `node_modules`, compiled output) are named
+once, separators are normalized so Windows and POSIX produce the same text, and
+the result is capped so a huge repository cannot flood a buffer.
+
+The tree is also where files are made, renamed and deleted (`M-x tree-new-file`,
+`tree-new-directory`, `tree-rename`, `tree-delete`), because that is the view a
+person already has of the project. `core/tree.rkt` keeps the operations beside
+the listing and returns either the new path or a reason: a name that is already
+taken is refused rather than overwritten, the project root can never be deleted
+however it is spelled, and deleting a directory says that it takes its contents
+with it before the minibuffer accepts the word `yes`. Path equality there is
+compared as flattened text, since Windows will call `core/one.rkt` and
+`core\one.rkt` different paths and that difference is exactly the kind that
+deletes the wrong thing. `tree-rename` rewrites the path and name of every buffer
+visiting the old name, so saving afterwards writes to the file that exists.
+
+A tree lists empty directories too. Otherwise a directory would vanish the moment
+it was made, and `tree-new-directory` would look like it had failed.
+
+## Outline
+
+`M-x outline` puts the current file's definitions in a pane beside it: one line
+per top-level form that names something, as `path:line: kind name`. The list is
+the shape `open-at-point` already follows, so getting from the list to the
+definition is the same command as getting from a search hit or a git status line,
+and there is one way to jump instead of three.
+
+`core/outline.rkt` is the reader's view, not the expander's: it blanks the
+`#lang` line (which would otherwise make `read-syntax` read the whole file as one
+module) and then reads one datum at a time, taking the line from the syntax
+object rather than from the port. A file that stops being Racket keeps the
+definitions it had already read and stops there, because an outline is a
+convenience and a half-written form is a person mid-sentence, not an error.
+
+The jump is a line number, not a position: `open-at-point` resolves the path
+against the project root, or uses it as given when it is absolute, which is what
+lets a panel name a file from anywhere.
+
+## Windows and layout
+
+Windows are a tree in the editor state, not a part of the page: a leaf is
+`(window buffer top)` and a split is `('h kid ...)` or `('v kid ...)`, where a kid
+is a weight and a node. Splits divide their rectangle in proportion to those
+weights, and `core/state.rkt` turns the tree into rectangles (`pane-rects`); a
+fresh split gets equal weights, so it divides evenly, and the extra cell of an odd
+rectangle goes to the first pane. Each pane paints its own text rows and its own
+mode line, and only the active window paints a cursor, so two panes on the same
+file stay distinguishable.
+
+`C-x 2` and `C-x 3` split below and right, `C-x o` moves between windows, and
+`C-x 0` / `C-x 1` close one or all others. Point stays in the buffer, so two
+windows on one buffer share it; the split is useful because the second pane can
+be pointed at another file. The frame reports a `panes` array for tests, but the
+page needs nothing new: it already paints runs at absolute coordinates.
+
+`C-x ^` makes the current pane a row taller, `C-x }` and `C-x {` make it wider or
+narrower; `M-x shrink-window` is the shorter direction, and a prefix count is how
+many cells. A resize is one kid's weight solved so that kid occupies exactly the
+cells asked for while its neighbours keep theirs — the layout is still proportional,
+so the same pane keeps its share when the window itself is resized. Refusing is a
+real answer: a pane cannot grow out of a neighbour with nothing to give, and the
+frame is not allowed to shrink a pane to nothing.
+
+## Running commands
+
+`core/run.rkt` is the whole of it: a command line splits on whitespace with
+double quotes grouping (no shell, no `cmd.exe`, no surprises), the program runs
+with the editor's ports bound to string ports so both streams are captured, and
+the result is a hash of exit code and output. Builds and one-off commands are
+the same call — `M-x compile` and `M-x shell-command` differ only in the buffer
+they write and in whether they offer the project's own command (`make`,
+`npm test`, `raco make main.rkt`, in that order of preference).
+
+Diagnostics are the interesting half. `parse-diagnostics` accepts
+`path:line:column: message` and `path:line: message`, and refuses everything
+else: a line only counts when the file it names exists. That keeps `note: 3
+warnings` from becoming a place to go, which is what makes `M-g n` usable after
+a failed build. The places go into the same `search-matches` list the project
+search fills, so the editor has one error list and one key to walk it, whoever
+produced it — and the jump message names the file and line it moved to.
+
+## Panels from plugins
+A plugin does not draw; it registers a renderer with `(hash-ref ctx 'slot)` and
+the editor decides where text goes. `M-x show-panel <name>` renders into
+`*Panel: <name>*` in the other window — the same placement the project tree
+uses, so there is one rule for "show me something beside this file" — and
+`M-x refresh-panel` redraws from inside the panel. A renderer returns a string
+or a list of lines. It runs inside a handler: a plugin that throws loses its own
+panel and nothing else. Slots are registry entries, not a side table, so
+`reset-plugins!` forgets them with commands, modes and hooks, and `M-x panels`
+can name each slot's owner.
+
+Reading is a permission, so the context hands out `read-buffer` and
+`buffer-names` only to plugins that declared `buffer-read`; a plugin without it
+gets an error, not text. The value of the slot point is that a plugin's UI is
+data — text — so the page, the renderer and the tests need no plugin-specific
+path.
+
+## A language server, asked questions
+
+`core/lsp.rkt` is a JSON-RPC client, not a language implementation. A message is
+a `Content-Length` header, a blank line and that many bytes; `lsp-decode` returns
+the frames it can read and leaves a partial one for the next read, so a read that
+split a message is not an error. Requests carry an id and are answered or not;
+notifications carry none and are collected.
+
+The editor asks two things it can show without a UI of its own: `M-x
+lsp-definition` opens the file the server names and puts point on the line, and
+`M-x lsp-hover` puts what the name means into `*Hover*` — leaving point in the
+file, since an answer is worth keeping but not worth leaving your code for.
+`M-x lsp-diagnostics` lists what the server published. Those diagnostics join the
+same error list a build fills, so `M-g n` walks them without learning anything
+new. The server is started on demand from `BURIN_LSP` (`M-x language-server`),
+one per editor, told the whole buffer each time rather than a diff, and stopped
+with `M-x lsp-stop`.
+
+Two details are worth naming. URIs are percent-encoded byte by byte, so a file
+name in Chinese survives the trip in both directions. And a server's error
+stream is read to the end by a thread of its own: a full pipe would stop the
+server, and a server that dies without a word is the hardest kind to explain —
+its last words are used in the error message instead.
+
+Positions are buffer columns, not UTF-16 code units, so a line holding an emoji
+or wide characters can land a column or two off. Full incremental sync and UTF-16
+offsets are the price of a protocol layer; the editor pays the small part of it
+and says so here rather than pretending otherwise.
+
+## A terminal, without an event loop
+
+The editor has no loop: it renders when a request arrives. A terminal therefore
+cannot block for output. `core/terminal.rkt` starts the program with pipes
+(`subprocess` with three `#f` streams), and `terminal-poll!` is a read that
+returns whatever is ready — an empty string means nothing yet. Only whole lines
+are decoded, so a multi-byte character split across two reads is never mangled,
+and the program's stderr is shown in the same stream as its stdout, because a
+terminal shows one thing.
+
+Output is collected in `frame-payload`, the one moment the editor is looking
+anyway, and appended to `*Terminal*`; if point was at the end it stays there.
+`C-c C-c` sends the line under point. The frame carries `live`, so the page only
+starts its 200 ms poll while a terminal is running and stops when the program
+exits — an idle editor still makes no requests at all.
+
+## Completion
+
+`core/completion.rkt` holds the part of TAB that has no state: prefix matching,
+the common prefix, how much of a word to accept, and path listing. The editor
+supplies candidates by minibuffer *kind* — `command` for `M-x`, `buffer` for
+`C-x b`, `file` for `C-x C-f`, `ex` for `:` — so one key completes every prompt
+and a new prompt only has to name its kind.
+
+## Searching
+
+`/` and `?` are incremental: point moves on every keystroke and ESC puts it
+back where the search began, which needs two hooks below the command layer
+(`minibuffer-change-hook`, `minibuffer-cancel-hook`) because the minibuffer
+changes and cancels in `modal.rkt`. Accepting a search that already sits on a
+match step past it, so `/` keeps Vim's meaning of "the next one".
+
+`M-x project-search` shells out to ripgrep and turns its output into a
+`*Search*` buffer plus a list of positions; `M-g n` and `M-g p` walk that list.
+`core/search.rkt` holds the parsing and the position arithmetic, so the jump
+logic has tests that need no filesystem. ripgrep is a dependency of that one
+command, not of the editor: without `rg` on PATH the command says so.
+
+## Git and external tools
+
+`M-x git-status` and `M-x git-diff-buffer` shell out to `git` and show the
+answer in `*Git*` and `*Diff*`. Like ripgrep, git is a tool the editor drives,
+not something it reimplements: `core/git.rkt` finds the repository, reads
+`--porcelain` status and one file's diff, and the editor only renders text. A
+missing `git` or a directory that is not a repository is a message, never an
+error.
+
+## Occur, and the same list without a file
+
+`M-x occur` asks one buffer a question: which of your lines match this regexp.
+The answer goes into `*Occur*` with line numbers, but the list behind it is the
+same `search-matches` list a build and ripgrep fill, so `M-g n` and `M-g p` walk
+it without learning a second set of keys.
+
+The difference is where a match lives. Build and ripgrep matches are files to
+open; occur matches are lines of the buffer you are in, which may be `*scratch*`
+and have no file at all. The list therefore carries an optional `search-buffer`:
+when it is set, a jump switches to that buffer instead of opening a path, and
+every command that fills the list from files clears it.
+
+## Keyboard macros: record the typing, not the commands
+
+`C-x (` records, `C-x )` stops, `C-x e` replays; a count replays it that many
+times. What is recorded is the key events themselves, in `editor-key!`, so a
+macro that opens the minibuffer opens it again on replay — the commands are never
+replayed, the typing is. The two keys that stopped the recording are trimmed
+from the end, since they were the request to stop rather than part of the work.
+
+Recording is off during replay, so a macro that ends with `C-x e` does not record
+itself into itself. Keys typed into an active minibuffer are not recorded either:
+what a macro should contain is the key that opened the minibuffer, not the text
+you happened to type into it.
+
+## Testing
+
+| Layer | Test | Runs in |
+| --- | --- | --- |
+| Core behavior | `raco test tests/core` | CI |
+| Frame protocol, in Racket | `raco test tests/window-test.rkt` | CI |
+| The same routes over HTTP and JSON | `raco test tests/protocol-test.rkt` | CI |
+| Key mapping, diff merging | `node tests/page/*.mjs` | CI |
+| The real window, photographed | `racket scripts/smoke-window.rkt` | a desktop, by hand |
+
+The smoke script drives a real window and needs an interactive desktop session,
+so it never runs in CI; it reports whether its synthetic keystrokes reached the
+buffer rather than failing on a machine it cannot type into.
