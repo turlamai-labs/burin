@@ -295,6 +295,13 @@
     ;; M-; is the one comment key: it comments, or takes the comment back.
     ;; The key is written out because `;` cannot be part of a symbol in Racket.
     (cons (string->symbol "M-;") 'comment-dwim)
+    ;; Case and transposition, on the keys Emacs put them.
+    (cons 'M-u 'upcase-word)
+    (cons 'M-l 'downcase-word)
+    (cons 'M-c 'capitalize-word)
+    (cons 'C-t 'transpose-chars)
+    (cons 'M-t 'transpose-words)
+    (cons 'C-M-t 'transpose-sexps)
     (cons 'C-n 'next-line)
     (cons 'C-p 'previous-line)
     (cons 'C-d 'delete-char)
@@ -445,6 +452,12 @@
   (define text (buffer-text b))
   (for/fold ([i (point-index b)]) ([_ (in-range count)])
     (word-backward text i)))
+
+(define (word-span-forward text start count)
+  ;; The index count words after start, where start is already the first
+  ;; character of a word.
+  (for/fold ([i start]) ([_ (in-range count)])
+    (word-forward text i)))
 
 (define (point-word-forward! ed arg)
   (define b (buf ed))
@@ -751,6 +764,146 @@
 
 (define-command keep-lines (ed arg) "Delete the region's lines that do not match a regexp."
   (editor-filter-lines! ed "Keep lines matching: " #f))
+
+;; ---- case on words ----
+;;
+;; The three case commands are one shape with three functions. With a region they
+;; act on it, which is what people expect after selecting; without one they take
+;; the word after point and leave point after that word, so pressing M-c twice
+;; capitalises two words in a row.
+
+(define (editor-case-word! ed arg f)
+  (define b (buf ed))
+  (cond
+    [(buffer-region b) (report-region-change! ed "region" (editor-rewrite-region! ed 'case f))]
+    [else
+     (define from (skip-blanks (buffer-text b) (point-index b)))
+     (define to (word-span-forward (buffer-text b) from (prefix-count arg)))
+     (cond
+       [(<= to from) (editor-echo ed "No word after point")]
+       [else
+        (define text (buffer-text-range b from to))
+        (define new (f text))
+        (cond
+          [(string=? text new) (index-point! b to)]
+          [else
+           (buffer-group b 'case
+                         (lambda ()
+                           (buffer-replace-region! b (buffer-index->position b from)
+                                                   (buffer-index->position b to) new)))
+           (index-point! b (+ from (string-length new)))])])]))
+
+(define-command upcase-word (ed arg) "Capitalise the letters of the next word, or of the region."
+  (editor-case-word! ed arg string-upcase))
+
+(define-command downcase-word (ed arg) "Lowercase the letters of the next word, or of the region."
+  (editor-case-word! ed arg string-downcase))
+
+(define-command capitalize-word (ed arg) "Capitalise the first letter of the next word, or of the region."
+  (editor-case-word! ed arg capitalize-string))
+
+;; ---- transposing ----
+;;
+;; Transposition is the smallest kind of edit that is not a replacement: two
+;; things swap places, and point ends up after the pair. Every one of these works
+;; on indices first and writes once, so it is one undo step and cannot leave the
+;; text half-swapped if a check fails in the middle.
+
+(define (editor-swap-ranges! ed label a b separator)
+  ;; -> #t when something was swapped. Ranges are index pairs; separator is the
+  ;; text between them, kept where it is.
+  (define buf* (buf ed))
+  (define text (buffer-text buf*))
+  (define first (buffer-text-range buf* (car a) (cdr a)))
+  (define second (buffer-text-range buf* (car b) (cdr b)))
+  (define new (string-append second separator first))
+  (cond
+    [(string=? new (string-append first separator second)) #f]
+    [else
+     (buffer-group buf* label
+                   (lambda ()
+                     (buffer-replace-region! buf* (buffer-index->position buf* (car a))
+                                             (buffer-index->position buf* (cdr b)) new)))
+     (index-point! buf* (+ (car a) (string-length new)))
+     #t]))
+
+(define (editor-inside-word? text i)
+  (and (> i 0) (< i (string-length text))
+       (name-char? (string-ref text (sub1 i)))
+       (name-char? (string-ref text i))))
+
+(define (editor-transpose-words! ed)
+  ;; "The word before point" is the one point is in, or the one that ends where
+  ;; the blank space before point begins; "the word after" is the next one. Point
+  ;; ends up after the pair, which is what makes repeated M-t walk a line.
+  (define b (buf ed))
+  (define text (buffer-text b))
+  (define point (point-index b))
+  (define e1 (if (editor-inside-word? text point) (word-forward text point)
+                 (skip-back-space text point)))
+  (define s1 (word-backward text e1))
+  (define s2 (skip-blanks text (max e1 point)))
+  (define e2 (word-forward text s2))
+  (cond
+    [(or (= s1 e1) (= s2 e2) (> e1 s2)) (editor-echo ed "Nothing to transpose")]
+    [else
+     (define between (buffer-text-range b e1 s2))
+     (unless (editor-swap-ranges! ed 'transpose (cons s1 e1) (cons s2 e2) between)
+       (editor-echo ed "Nothing to transpose"))]))
+
+(define-command transpose-words (ed arg) "Swap the word before point with the one after it."
+  (editor-transpose-words! ed))
+
+(define-command transpose-sexps (ed arg) "Swap the balanced form before point with the one after it."
+  (define b (buf ed))
+  (define text (buffer-text b))
+  (define point (point-index b))
+  (define e1 (skip-back-space text point))
+  (define s1 (sexp-backward text e1))
+  (define s2 (skip-blanks text (max e1 point)))
+  (define e2 (sexp-forward text s2))
+  (cond
+    [(or (= s1 e1) (= s2 e2) (> e1 s2)) (editor-echo ed "Nothing to transpose")]
+    [else
+     (define between (buffer-text-range b e1 s2))
+     (unless (editor-swap-ranges! ed 'transpose (cons s1 e1) (cons s2 e2) between)
+       (editor-echo ed "Nothing to transpose"))]))
+
+(define-command transpose-chars (ed arg) "Swap the two characters before point."
+  (define b (buf ed))
+  (define line (buffer-point-line b))
+  (define col (buffer-point-col b))
+  (define len (buffer-line-length b line))
+  (cond
+    [(< len 2) (void)]
+    [else
+     (define at (cond [(zero? col) 0] [(>= col len) (- len 2)] [else (sub1 col)]))
+     (define chars (buffer-line b line))
+     (define a (string (string-ref chars at)))
+     (define c (string (string-ref chars (add1 at))))
+     (buffer-group b 'transpose
+                   (lambda ()
+                     (buffer-replace-region! b (cons line at) (cons line (+ at 2)) (string-append c a))))
+     (buffer-point-set! b line (min len (+ at 2)))]))
+
+;; ---- checking brackets ----
+
+(define-command check-parens (ed arg) "Report the first unbalanced bracket in the buffer."
+  (define b (buf ed))
+  (define text (buffer-text b))
+  (define problem (bracket-problem text))
+  (cond
+    [(not problem) (editor-echo ed "Brackets are balanced")]
+    [else
+     (define kind (car problem))
+     (define at (cadr problem))
+     (define line (add1 (car (buffer-index->position b at))))
+     (define ch (string (string-ref text at)))
+     (editor-echo ed
+                  (case kind
+                    [(unclosed) (format "Unclosed ~a at line ~a" ch line)]
+                    [(unmatched-close) (format "Unmatched ~a at line ~a" ch line)]
+                    [else (format "Mismatched ~a at line ~a" ch line)]))]))
 
 ;; ---- git ----
 ;;
@@ -2124,6 +2277,8 @@
     forward-sexp backward-sexp kill-sexp backward-up-list
     indent-line newline-and-indent indent-region indent-buffer
     comment-dwim comment-region uncomment-region
+    upcase-word downcase-word capitalize-word
+    transpose-chars transpose-words transpose-sexps check-parens
     upcase-region downcase-region capitalize-region sort-lines reverse-lines
     delete-duplicate-lines flush-lines keep-lines
     query-replace query-replace-yes query-replace-no query-replace-all query-replace-quit

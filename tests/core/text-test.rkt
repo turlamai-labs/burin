@@ -60,3 +60,10 @@
  (check-false no-line?)
  (check-equal? (join-lines '() #t) "\n")
  (check-equal? (join-lines '() #f) ""))
+
+(test-case
+ "a capitalised word is one capital and the rest down, whatever it was"
+ (check-equal? (capitalize-string "foo") "Foo")
+ (check-equal? (capitalize-string "FOO") "Foo")
+ (check-equal? (capitalize-string "even?") "Even?")
+ (check-equal? (capitalize-string "") ""))

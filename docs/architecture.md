@@ -442,6 +442,32 @@ because `;` starts a comment anywhere outside a string, so the key is built with
 `string->symbol`. The reader eats the rest of the line otherwise, which is a
 confusing way to learn that lesson.
 
+## Case, transposition, and a bracket that does not add up
+
+`M-u`, `M-l` and `M-c` are one command with three functions. With a region they
+rewrite it, which is what people expect after selecting; without one they take
+the word after point and leave point after that word, so pressing `M-c` twice
+capitalises two names in a row. "The word after point" starts at the first
+non-blank character, so the spaces between words are never case-changed and a
+count that spans two words (`M-u` twice, or a prefix argument) covers the blank
+between them without touching it.
+
+`C-t`, `M-t` and `C-M-t` are the smallest edits that are not replacements: two
+things swap places and point ends up after the pair, which is what makes repeated
+presses walk along a line. All three compute both ranges as indices first and
+write once, so a failure in the middle cannot leave the text half-swapped, and
+the whole swap is one undo step. The boundary rule matters more than it looks:
+"M-t at the end of a word" means the word that just ended, not the one before
+it, and "C-M-t after a form" means the form that just ended. Both are the answer
+to "where does the thing before point end", so both start from the first
+non-blank index at or before point.
+
+`M-x check-parens` reuses the same scanner as the motion commands and reports the
+first bracket that does not add up: an unmatched closer, a closer of the wrong
+kind (naming the opener it tried to close), or an opener still open at the end of
+the buffer — each with its line number. Strings, comments, `#;`-hidden forms and
+`#\(` are not brackets, since the scanner already decided that question.
+
 ## Git and external tools
 
 `M-x git-status` and `M-x git-diff-buffer` shell out to `git` and show the

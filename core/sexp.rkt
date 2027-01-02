@@ -15,11 +15,13 @@
 (provide bracket-open?
          bracket-close?
          skip-blanks
+         skip-back-space
          skip-line-comment
          skip-block-comment
          skip-string
          sexp-forward
          sexp-backward
+         bracket-problem
          enclosing-list-start
          form-end)
 
@@ -266,6 +268,52 @@
     [(and (= start j) (> j 0) (bracket-open? (string-ref t (sub1 j)))) (sub1 j)]
     [else (prefix-left t start)]))
 
+(define (bracket-problem text [limit #f])
+  ;; The first bracket problem in the text, or #f when every bracket is closed by
+  ;; one of its own kind. The reading rules are the scanner's, so a `(` inside a
+  ;; string or a comment is not a bracket and `#\(` is not an opening paren.
+  ;;
+  ;; -> (list kind index other-index) where kind is
+  ;;    'unmatched-close  a `)` with nothing open      other-index is #f
+  ;;    'mismatched       a `)` closed by the wrong kind other-index is its `(`
+  ;;    'unclosed         a `(` still open at the end  other-index is #f
+  (define n (string-length text))
+  (define stack '())                     ; (listof (cons char index))
+  (define problem
+    (let loop ([k 0])
+      (cond
+        [(>= k (or limit n)) #f]
+        [else
+         (define c (string-ref text k))
+         (define two? (< (+ k 1) n))
+         (define next (and two? (string-ref text (+ k 1))))
+         (cond
+           [(char=? c #\;) (loop (skip-line-comment text k))]
+           [(and two? (char=? c #\#) (char=? next #\|)) (loop (skip-block-comment text k))]
+           [(and two? (char=? c #\#) (char=? next #\;)) (loop (sexp-forward text (+ k 2)))]
+           [(and two? (char=? c #\#) (char=? next #\\)) (loop (skip-char-literal text k))]
+           [(char=? c #\") (loop (skip-string text k))]
+           [(bracket-open? c) (set! stack (cons (cons c k) stack)) (loop (add1 k))]
+           [(bracket-close? c)
+            (cond
+              [(null? stack) (list 'unmatched-close k #f)]
+              [else
+               (define top (car stack))
+               (set! stack (cdr stack))
+               (cond
+                 [(char=? (partner-of (car top)) c) (loop (add1 k))]
+                 [else (list 'mismatched k (cdr top))])])]
+           [else (loop (add1 k))])])))
+  (or problem
+      (and (pair? stack) (list 'unclosed (cdr (car stack)) #f))))
+
+(define (partner-of open)
+  (case open
+    [(#\() #\)]
+    [(#\[) #\]]
+    [(#\{) #\}]
+    [else #f]))
+
 (define (enclosing-list-start t i)
   ;; The opening bracket of the innermost list that contains i, or #f at top
   ;; level. This is what makes "go to the start of the form I am inside" possible
@@ -298,3 +346,4 @@
                                     #:do [(void)])
                          start))
      (or printable (atom-start t j))]))
+
