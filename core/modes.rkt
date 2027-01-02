@@ -11,7 +11,11 @@
          find-major-mode
          all-major-modes
          mode-for-path
-         fundamental-mode)
+         fundamental-mode
+         (struct-out minor-mode)
+         register-minor-mode!
+         find-minor-mode
+         all-minor-modes)
 
 (require racket/list
          racket/path
@@ -39,7 +43,6 @@
 
 (define (find-major-mode name) (hash-ref modes name fundamental-mode))
 (define (all-major-modes) (sort (hash-values modes) symbol<? #:key major-mode-name))
-
 (define (mode-for-path path)
   ;; path-get-extension returns bytes on current Racket, so normalise first.
   (define ext
@@ -53,5 +56,27 @@
                   #:when (and ext (member ext (major-mode-extensions m))))
         m)
       fundamental-mode))
+
+;; ---- minor modes ----
+;;
+;; A minor mode is a switch, not a language: it is off until someone turns it
+;; on, it can be on beside any major mode, and each on one costs its keymap and
+;; its lighter. That is the shape a plugin needs — `word-count-mode` is on in a
+;; Racket file and in a Markdown file, without either mode knowing about it.
+
+(struct minor-mode (name            ; symbol
+                    label           ; string, what the mode line and M-x show
+                    keymap          ; keymap or #f, consulted before the major mode's
+                    lighter)        ; string or #f, what the mode line adds when on
+  #:transparent)
+
+(define minor-modes (make-hash))
+
+(define (register-minor-mode! m)
+  (hash-set! minor-modes (minor-mode-name m) m)
+  m)
+
+(define (find-minor-mode name) (hash-ref minor-modes name #f))
+(define (all-minor-modes) (sort (hash-values minor-modes) symbol<? #:key minor-mode-name))
 
 

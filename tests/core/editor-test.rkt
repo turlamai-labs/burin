@@ -592,7 +592,9 @@
  "TAB in M-x completes a command name and runs it"
  (define ed (new-ed ""))
  (keys! ed "M-x")
- (keys! ed "t" "o" "g" "tab")
+ ;; "toggle-" is ambiguous now that several commands start that way, so this
+ ;; narrows to the one it wants before asking for the completion.
+ (keys! ed "t" "o" "g" "g" "l" "e" "-" "l" "tab")
  (check-equal? (editor-mini-text ed) "toggle-line-numbers")
  (keys! ed "return")
  (check-true (editor-option-ref ed 'line-numbers? #f)))
@@ -1457,4 +1459,31 @@
    (editor-open-file! ed file)
    (check-equal? (length (editor-buffers ed)) 2)
    (check-equal? (reverse seen) '("note.txt" "note.txt")))
+ (reset-plugins!))
+
+(test-case
+ "the word-count plugin is a switch: its key works only while the mode is on"
+ ;; A minor mode is what most plugin features are: a switch, a key it brings,
+ ;; and a word on the mode line. M-x toggle-minor-mode is the way in, and the
+ ;; keymap it brings is consulted before the major mode's.
+ (reset-plugins!)
+ (define plugins-dir (build-path repo-root "plugins"))
+ (discover-plugins! (list (path->string plugins-dir)))
+ (plugin-activate! "word-count")
+ (define ed (new-ed "one two three\nfour"))
+ (check-false (editor-minor-mode-on? ed 'word-count-mode))
+ (run-command ed 'toggle-minor-mode)
+ (keys! ed "w" "tab" "return")
+ (check-true (editor-minor-mode-on? ed 'word-count-mode))
+ (check-equal? (editor-last-message ed) "Word count on")
+ (keys! ed "C-c" "w")
+ (check-equal? (editor-last-message ed) "4 words, 2 lines")
+ (editor-toggle-minor-mode! ed 'word-count-mode)
+ (check-false (editor-minor-mode-on? ed 'word-count-mode))
+ (check-equal? (editor-last-message ed) "Word count off")
+ ;; The key meant something a moment ago; now it means nothing, and the buffer
+ ;; did not move.
+ (keys! ed "C-c" "w")
+ (check-equal? (editor-last-message ed) "Word count off")
+ (check-equal? (text ed) "one two three\nfour")
  (reset-plugins!))

@@ -8,6 +8,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/) and
 
 ### Added
 
+- Minor modes, which is the shape most plugin features take: a switch you turn on
+  in a buffer, with its own keymap and its own word on the mode line. A plugin
+  offers one with `(minor-mode name label keymap)` and builds the keymap with
+  `(keymap name bindings)`; `M-x toggle-minor-mode` and `M-x minor-modes` are how
+  the user works them. `plugins/word-count` is the worked example.
 - Hooks fire. `after-open`, `before-save` and `after-save` are fired at the
   points that matter, plugins hang work on them with `(hook 'name proc)`, and
   hooks stack in registration order instead of replacing each other. Firing one
