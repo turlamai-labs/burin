@@ -293,6 +293,28 @@ match step past it, so `/` keeps Vim's meaning of "the next one".
 logic has tests that need no filesystem. ripgrep is a dependency of that one
 command, not of the editor: without `rg` on PATH the command says so.
 
+## Narrowing: a smaller buffer, not a copy
+
+`C-x n n` narrows to the region, `C-x n w` widens again, and the text is never
+copied: the buffer holds a `(first . last)` line range and `buffer-bounds` is the
+one place that answers "which lines are in play". Everything follows from it, and
+three things had to:
+
+- Point. `buffer-point-set!` clamps into the range, so a motion that would leave
+  it — `M->`, a line number above the range, `gg` — lands on the first or last
+  visible line instead of escaping. Edits set point through the internal setter,
+  so writing the text still happens where the text really is.
+- The pane. `render-pane!` draws rows inside the range and shows the end-of-buffer
+  `~` after the last one, because that is where this buffer now ends.
+- Scrolling. `editor-ensure-visible!` clamps the first visible row into the range,
+  so narrowing cannot leave a pane showing lines it must not show, and widening
+  cannot leave the cursor off screen.
+
+The mode line says `Narrow`, since a reader who cannot see the rest of the file
+needs to know why. Narrowing is deliberately not session state: a window that
+comes back narrowed, with no memory of why, is worse than one that comes back
+whole.
+
 ## Asking about each match
 
 `M-%` asks about every match in turn: `y` replaces this one and finds the next,

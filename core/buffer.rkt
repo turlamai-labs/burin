@@ -102,8 +102,13 @@
 (define (buffer-mark b) (buffer-mrk b))
 
 (define (buffer-point-set! b line col)
-  (check-line b line)
-  (set-buffer-pnt! b (cons line (min (max 0 col) (buffer-line-length b line)))))
+  ;; A narrowed buffer is a buffer whose point may not leave the range: that is
+  ;; what narrowing means, and it is why the clamp lives here rather than in
+  ;; every command. Edits set point through `set-buffer-pnt!` and are unaffected.
+  (define bounds (buffer-bounds b))
+  (define line* (min (max line (car bounds)) (cdr bounds)))
+  (check-line b line*)
+  (set-buffer-pnt! b (cons line* (min (max 0 col) (buffer-line-length b line*)))))
 
 (define (buffer-point-clamp! b)
   (define p (buffer-pnt b))
@@ -363,11 +368,16 @@
 (define (buffer-narrow-set! b range) (set-buffer-narrow! b range))
 
 (define (buffer-bounds b)
-  (define n (buffer-line-count b))
+  ;; The lines this buffer will let point be on: the whole file, or the narrow
+  ;; range, made safe against an edit that took lines away underneath it.
+  (define last-line (sub1 (buffer-line-count b)))
   (define narrow (buffer-narrow b))
-  (if narrow
-      (cons (car narrow) (min (cdr narrow) (sub1 n)))
-      (cons 0 (sub1 n))))
+  (cond
+    [(not narrow) (cons 0 last-line)]
+    [else
+     (define first (min (max 0 (car narrow)) last-line))
+     (define last (min (max first (cdr narrow)) last-line))
+     (cons first last)]))
 
 (define (buffer-line-number-width b)
   (string-length (number->string (max 1 (buffer-line-count b)))))

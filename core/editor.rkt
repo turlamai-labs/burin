@@ -264,7 +264,12 @@
                       (cons '3 'split-window-right)
                       (cons 'o 'other-window)
                       (cons '0 'delete-window)
-                      (cons '1 'delete-other-windows))))
+                      (cons '1 'delete-other-windows)
+                      ;; Narrowing, on the keys Emacs has always used: C-x n n
+                      ;; narrows, C-x n w widens.
+                      (cons 'n (make-keymap 'C-x-n
+                                            (list (cons 'n 'narrow-to-region)
+                                                  (cons 'w 'widen)))))))
     ;; C-c C-c submits the line in a terminal buffer, and does nothing anywhere
     ;; else, which is why it is here rather than in a mode's keymap.
     (cons 'C-c (make-keymap 'C-c (list (cons 'C-c 'terminal-send))))
@@ -1718,6 +1723,38 @@
     (editor-option-set! ed 'query-replace (hash-set state 'stopped #t))
     (query-replace-finish! ed)))
 
+;; ---- narrowing ----
+;;
+;; Narrowing is a promise that the rest of the file is out of the way, not that
+;; it is gone: the text is untouched, point may not leave the range, the pane
+;; draws only the range, and the mode line says Narrow so the reader knows why
+;; the end of the buffer arrived early. The buffer itself holds the range;
+;; everything else follows from `buffer-bounds`.
+
+(define-command narrow-to-region (ed arg)
+  "Show only the active region, and keep point inside it."
+  (define b (buf ed))
+  (define r (buffer-region b))
+  (cond
+    [(not r) (editor-echo ed "No active region")]
+    [else
+     (define bounds (cons (car (car r)) (car (cdr r))))
+     (buffer-narrow-set! b bounds)
+     (buffer-mark-clear! b)
+     (buffer-goto! b (car bounds) 0)
+     (set-editor-top! ed (car bounds))
+     (editor-echo ed (format "Narrowed to line~a ~a-~a; C-x n w widens"
+                             (if (= (car bounds) (cdr bounds)) "" "s")
+                             (add1 (car bounds)) (add1 (cdr bounds))))]))
+
+(define-command widen (ed arg) "Show the whole buffer again."
+  (define b (buf ed))
+  (cond
+    [(not (buffer-narrow? b)) (editor-echo ed "Not narrowed")]
+    [else
+     (buffer-narrow-set! b #f)
+     (editor-echo ed "Widened")]))
+
 (define-command execute-command (ed arg) "Run a command by name."
   (editor-minibuffer-start!
    ed "M-x " (lambda (ed text)
@@ -1887,6 +1924,9 @@
   enlarge-window shrink-window enlarge-window-horizontally shrink-window-horizontally
     delete-window delete-other-windows
     search replace execute-command describe-command toggle-line-numbers save-and-quit
+    narrow-to-region widen forward-word backward-word kill-word backward-kill-word
+    upcase-region downcase-region capitalize-region sort-lines reverse-lines
+    delete-duplicate-lines flush-lines keep-lines
     query-replace query-replace-yes query-replace-no query-replace-all query-replace-quit
     search-backward goto-line beginning-of-buffer end-of-buffer
     project-search next-error previous-error
@@ -2026,12 +2066,21 @@
   ;; rows already chosen.
   (define text-h (max 1 (- (list-ref (editor-active-pane ed) 4) 1)))
   (define line (buffer-point-line (editor-current-buffer ed)))
+  ;; A narrowed buffer scrolls inside its own range: the first visible row is
+  ;; never above the range and never so far below it that the last line climbs
+  ;; off the top.
+  (define bounds (buffer-bounds (editor-current-buffer ed)))
+  (define low (car bounds))
+  (define high (max low (- (add1 (cdr bounds)) text-h)))
+  (define top (min (max (editor-top ed) low) high))
+  (define line* (min (max line low) (cdr bounds)))
   (cond
-    [(< line (editor-top ed)) (set-editor-top! ed line)]
-    [(>= line (+ (editor-top ed) text-h))
-     (set-editor-top! ed (max 0 (- (add1 line) text-h)))]
-    [else (void)])
+    [(< line* top) (set-editor-top! ed line*)]
+    [(>= line* (+ top text-h))
+     (set-editor-top! ed (max low (- (add1 line*) text-h)))]
+    [else (set-editor-top! ed top)])
   ed)
+
 
 
 

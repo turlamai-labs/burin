@@ -99,3 +99,16 @@
  (editor-key-string! ed "x")
  (check-true (string-contains? (row-text (render-screen ed) 6) "*")))
 
+(test-case
+ "a narrowed buffer draws only its range, and says so"
+ (define ed (new-ed "one\ntwo\nthree\nfour"))
+ (define b (editor-current-buffer ed))
+ (buffer-narrow-set! b (cons 1 2))
+ (editor-ensure-visible! ed)   ; the scroll follows the range
+ (define s (render-screen ed))
+ (check-equal? (string-trim (row-text s 0)) "two")
+ (check-equal? (string-trim (row-text s 1)) "three")
+ ;; Past the range is the end of what this buffer shows, not of the file.
+ (check-equal? (string-trim (row-text s 2)) "~")
+ (check-true (string-contains? (row-text s 6) "Narrow")))
+
