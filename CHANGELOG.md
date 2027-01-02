@@ -8,6 +8,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/) and
 
 ### Added
 
+- Plugins can write: `insert-text` and `replace-buffer-text` are context keys
+  behind `buffer-write`, checked in the context so there is no way around them,
+  and both land on the editor's own write path so a plugin's edit undoes like a
+  typed one. `goto` and `point` let a plugin move and read the cursor without
+  touching a buffer. `plugins/trailing-space` is the worked example: it strips
+  trailing spaces and tabs from every line and says how many lines changed.
 - Case on words: `M-u`, `M-l` and `M-c` capitalise, lowercase or capitalise the
   first letter of the word after point, and act on the region when there is one.
   The spaces between words are never case-changed, and point ends after the word

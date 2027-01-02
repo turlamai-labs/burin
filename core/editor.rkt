@@ -2410,9 +2410,29 @@
   ;; What only the editor can answer, offered to plugins by name. Installed with
   ;; the editor, so a plugin never reaches into it.
   (plugin-services (hasheq 'project-root (lambda (ed) (project-root))
-                           'show-panel (lambda (ed name) (editor-draw-panel! ed name))))
+                           'show-panel (lambda (ed name) (editor-draw-panel! ed name))
+                           ;; Writing from a plugin: the same buffer functions the
+                           ;; editor's own commands use, so one undo step and one
+                           ;; clamps point afterwards.
+                           'insert-text (lambda (ed text) (insert-text! ed text))
+                           'replace-buffer-text (lambda (ed text) (editor-replace-buffer-text! ed text))
+                           'goto (lambda (ed line col) (buffer-goto! (editor-current-buffer ed) line col))
+                           'point (lambda (ed)
+                                    (define b (editor-current-buffer ed))
+                                    (values (buffer-point-line b) (buffer-point-col b)))))
   (editor-echo ed "")
   ed)
+
+(define (editor-replace-buffer-text! ed text)
+  ;; A plugin or a command that rewrites the whole buffer: one undo step, and
+  ;; point goes to the start, where the new text begins.
+  (define b (buf ed))
+  (buffer-group b 'replace-buffer
+                (lambda ()
+                  (buffer-replace-region! b (cons 0 0)
+                                          (buffer-index->position b (buffer-length b))
+                                          text)))
+  (buffer-point-set! b 0 0))
 
 (define (editor-ensure-visible! ed)
   ;; Keep the cursor inside the text rows of the window it belongs to. Scrolling

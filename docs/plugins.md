@@ -59,6 +59,10 @@ from the editor's internals, and does not `require` any `core/` module.
 | `buffer-path` | `(ed)` → the current buffer's file as a path, or `#f`; needs `buffer-read`. |
 | `project-root` | `(ed)` → the project root, asked of the editor through the `project-root` service. |
 | `show-panel` | `(ed name)` — show the slot named `name`, through the `show-panel` service. |
+| `insert-text` | `(ed text)` — insert at point; needs `buffer-write`. |
+| `replace-buffer-text` | `(ed text)` — replace the whole buffer; needs `buffer-write`. |
+| `goto` | `(ed line col)` — move point. |
+| `point` | `(ed)` → `(values line col)`. |
 | `permitted?` | `(permission)` → boolean. |
 | `require-permission!` | `(permission)` — raises unless the manifest declared it. |
 
@@ -138,6 +142,22 @@ Declared in the manifest, checked at use, default deny:
 that grows a new capability has to say so in its `info.rkt` before it can run.
 The declaration is visible in the plugin list, which is the point: the user can
 see what a package asked for before trusting it.
+
+Writing is checked in the context, on the only two doors there are:
+`insert-text` and `replace-buffer-text` both call `check-permission!` before
+they reach the editor, so a plugin that forgot to declare `buffer-write` gets an
+error with its own name in it rather than a silent no-op. There is no buffer
+function in a plugin's reach to go around the check.
+
+Both of those doors are the editor's own write path — `insert-text!` and one
+buffer group over a whole-buffer replace — which is what makes a plugin's edit
+undo with `C-_` exactly like a typed one. That is a property the tests pin: a
+plugin replaces a buffer, one undo puts the old text back.
+
+`plugins/trailing-space` is the worked example that writes: it declares
+`buffer-read` and `buffer-write`, reads the text, strips trailing spaces and tabs
+from every line, hands the whole answer back through `replace-buffer-text`, and
+says how many lines changed through `echo`.
 
 ## Where plugins are found
 
