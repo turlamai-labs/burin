@@ -348,6 +348,18 @@
                          (buffer-path (editor-current-buffer ed)))
           'project-root (lambda (ed) ((service (manifest-name m) 'project-root) ed))
           'show-panel (lambda (ed name) ((service (manifest-name m) 'show-panel) ed name))
+          ;; Writing is a permission too, and the permission is checked here so a
+          ;; plugin cannot forget: the editor's own edits go through the same
+          ;; buffer functions, which means one undo step and no special path.
+          'insert-text (lambda (ed text)
+                         (check-permission! m 'buffer-write)
+                         ((service (manifest-name m) 'insert-text) ed text))
+          'replace-buffer-text (lambda (ed text)
+                                 (check-permission! m 'buffer-write)
+                                 ((service (manifest-name m) 'replace-buffer-text) ed text))
+          'goto (lambda (ed line col)
+                  ((service (manifest-name m) 'goto) ed line col))
+          'point (lambda (ed) ((service (manifest-name m) 'point) ed))
           'echo (lambda (ed text) (editor-echo ed text))
           'permitted? (lambda (perm) (plugin-permitted? m perm))
           'require-permission! (lambda (perm) (check-permission! m perm))))

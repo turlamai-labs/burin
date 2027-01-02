@@ -208,3 +208,49 @@
 
 
 
+
+;; ---- writing ----
+;;
+;; Reading is a permission and so is writing; the check lives in the context, so
+;; a plugin cannot forget it by calling a buffer function directly, because there
+;; is no buffer function in its reach.
+
+(define (write-fixture #:permissions [perms '(buffer-read)])
+  ;; A fixture that writes: one command inserts at point, one replaces all.
+  (register-plugin!
+   (manifest-from-info
+    (hasheq 'name "writer"
+            'version "0.1"
+            'api 1
+            'permissions perms
+            'extensions '((command . writer-insert) (command . writer-replace))
+            'entry (build-path here "plugin-writer.rkt"))))
+  (plugin-activate! "writer"))
+
+(test-case
+ "a plugin without buffer-write cannot insert text"
+ (fresh!)
+ (define b (make-buffer "abc"))
+ (define ed (make-editor b))
+ (write-fixture)
+ (parameterize ([plugin-services (hasheq 'insert-text (lambda (ed text) (error "not reached"))
+                                         'replace-buffer-text (lambda (ed text) (error "not reached")))])
+   (define e (with-handlers ([exn:fail? values])
+               ((command-proc (find-command 'writer-insert)) ed 1)
+               #f))
+   (check-true (exn? e))
+   (check-true (string-contains? (exn-message e) "buffer-write"))
+   (check-equal? (buffer-text b) "abc")))
+
+(test-case
+ "with buffer-write the same plugin hands its text to the editor"
+ (fresh!)
+ (define seen '())
+ (write-fixture #:permissions '(buffer-read buffer-write))
+ (parameterize ([plugin-services
+                 (hasheq 'insert-text (lambda (ed text) (set! seen (cons (list 'insert text) seen)))
+                         'replace-buffer-text (lambda (ed text) (set! seen (cons (list 'replace text) seen))))])
+   (define ed (make-editor (make-buffer "abc")))
+   ((command-proc (find-command 'writer-insert)) ed 1)
+   ((command-proc (find-command 'writer-replace)) ed 1)
+   (check-equal? (reverse seen) '((insert "!") (replace "REPLACED")))))

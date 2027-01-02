@@ -702,6 +702,33 @@
  (reset-plugins!))
 
 (test-case
+ "the trailing-space plugin rewrites the buffer through the public API"
+ ;; The second worked example, and the first one that writes: it declares
+ ;; buffer-write, reads the text, decides, and hands the whole answer back. One
+ ;; undo step, because the editor's write path is the only one there is.
+ (reset-plugins!)
+ (define dir (make-temporary-file "burin-plugin-~a" 'directory))
+ (define file (build-path dir "messy.txt"))
+ (call-with-output-file file #:exists 'truncate
+   (lambda (out) (display "one  \ntwo\nthree\t\n" out)))
+ (parameterize ([current-directory dir])
+   (define plugins-dir (build-path repo-root "plugins"))
+   (discover-plugins! (list (path->string plugins-dir)))
+   (plugin-activate! "trailing-space")
+   (define ed (new-ed ""))
+   (editor-open-file! ed file)
+   (run-command ed 'strip-trailing-space)
+   (check-equal? (text ed) "one\ntwo\nthree\n")
+   (check-equal? (editor-last-message ed) "Stripped trailing space from 2 lines")
+   (run-command ed 'undo)
+   (check-equal? (text ed) "one  \ntwo\nthree\t\n")
+   ;; A run with nothing to do says so instead of claiming an edit.
+   (define ed2 (new-ed "clean\n"))
+   (run-command ed2 'strip-trailing-space)
+   (check-equal? (editor-last-message ed2) "No trailing space to strip"))
+ (reset-plugins!))
+
+(test-case
  "M-x compile runs the build, keeps its output, and M-g n walks what it named"
  (define dir (make-temporary-file "burin-compile-~a" 'directory))
  (define target (build-path dir "broken.rkt"))
