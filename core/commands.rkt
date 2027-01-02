@@ -1,4 +1,4 @@
-#lang racket/base
+﻿#lang racket/base
 ;; Commands: the unit everything in Burin is expressed in.
 ;;
 ;; A command has a name, a procedure (editor arg -> any), a doc string for
@@ -58,4 +58,5 @@
   (define c (find-command name))
   (cond
     [c ((command-proc c) ed arg)]
-    [else (raise-arguments-error 'run-command "no such command" 'name name)]))
+    [else (raise-arguments-error 'run-command "no such command" "name" name)]))
+

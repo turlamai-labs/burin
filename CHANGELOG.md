@@ -8,6 +8,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/) and
 
 ### Added
 
+- Plugins can now reach the editor instead of guessing: the context carries
+  `buffer-path` (where this text came from), `project-root` and `show-panel`,
+  the last two asked of the editor through its services. `plugin-services` is the
+  one place the editor says what it offers, and a plugin that asks for something
+  this build does not offer is told by name (`… asked for the project-root
+  service, which this editor does not offer`) and disabled on its own. A panel
+  now sets the search root to the project, so `path:line:` lines a plugin writes
+  are followed by `open-at-point`. `plugins/task-list` is the worked example:
+  a TODO/FIXME list built entirely from the public API.
 - `M-x outline` lists the definitions in the current buffer in `*Outline*`, one
   line per top-level `define`, `define-values`, `define-syntax(-rule)`,
   `struct`, `module` or `class`, as `path:line: kind name`. The list follows the
@@ -130,6 +139,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/) and
 
 - The spike's editing routes (`api/edit/*`, `api/bench/report`) and its page
   benchmark script; the core replaced both.
+
+### Fixed
+
+- Argument errors raised by the editor said only "contract violation": on this
+  Racket `raise-arguments-error` wants the field names as strings, so
+  `M-x run-command` with a missing command, a plugin that declared no permission,
+  a slot with a non-symbol name and an unknown extension point now print the
+  reason and the value that caused it.
 
 ## [0.1.0] - 2026-01-01
 

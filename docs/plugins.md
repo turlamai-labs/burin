@@ -56,6 +56,9 @@ from the editor's internals, and does not `require` any `core/` module.
 | `slot` | `(name renderer)` — paint a panel; see `ui-slot` below. |
 | `read-buffer` | `(ed)` → the current buffer's text; needs `buffer-read`. |
 | `buffer-names` | `(ed)` → names of the open buffers; needs `buffer-read`. |
+| `buffer-path` | `(ed)` → the current buffer's file as a path, or `#f`; needs `buffer-read`. |
+| `project-root` | `(ed)` → the project root, asked of the editor through the `project-root` service. |
+| `show-panel` | `(ed name)` — show the slot named `name`, through the `show-panel` service. |
 | `permitted?` | `(permission)` → boolean. |
 | `require-permission!` | `(permission)` — raises unless the manifest declared it. |
 
@@ -104,10 +107,25 @@ returns a string or a list of lines; an error is caught and shown as
 ```
 
 `M-x panels` lists what is on offer, with the owning plugin, and TAB in
-`show-panel` completes slot names. `plugins/sample-stats` is a working example.
+`show-panel` completes slot names. `plugins/sample-stats` is the smallest working
+example; `plugins/task-list` is a whole one — it reads the buffer, asks for the
+file and the project root, paints a slot, registers a command that shows that
+panel, and writes `path:line: text` lines so `open-at-point` follows them. It
+requires no `core/` module and knows nothing about windows.
 Two properties are deliberate: a plugin that never draws costs nothing until its
 slot is asked for, and a slot lives in the same registry as every other
 extension, so `reset-plugins!` forgets it with the rest.
+
+### Services: what the editor offers, and what it says when it does not
+
+A capability that only the editor can provide — where the project root is, how a
+panel is drawn — is reached through a service, not by importing the window. The
+editor installs its services at startup into the `plugin-services` parameter,
+which maps a service symbol to a handler; a plugin asks the context for
+`project-root` or `show-panel` and gets a function, never the parameter itself.
+Asking for a service this build does not offer raises
+`<plugin> asked for the <name> service, which this editor does not offer`, which
+lands in `plugin-load-errors` and disables that plugin only.
 
 ## Permissions
 
