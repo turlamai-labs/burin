@@ -1,7 +1,7 @@
-﻿#lang racket/base
+#lang racket/base
 ;; A terminal: one program on the other end of two pipes, read without blocking.
 ;;
-;; The editor is not an event loop 鈥?it renders when a request arrives 鈥?so a
+;; The editor is not an event loop ; ?it renders when a request arrives ; ?so a
 ;; terminal must never wait for output. Reading is a poll: `terminal-poll!` takes
 ;; whatever is ready and returns it, and an empty string means "nothing yet".
 ;; A slow program therefore cannot freeze the editor, and rendering stays a

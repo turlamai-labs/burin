@@ -1088,6 +1088,66 @@
  ;; The keymap is back to whatever it was, so typing still types.
  (check-equal? (editor-option-ref ed2 'minor-keymaps '()) '()))
 
+;; ---- balanced forms ----
+
+(test-case
+ "C-M-f walks out of a list, over an atom, and past a string"
+ (define ed (new-ed "(a (b c) \"d)\" e)"))
+ (define b (editor-current-buffer ed))
+ (check-equal? (col ed) 0)
+ (keys! ed "C-M-f")
+ (check-equal? (col ed) 16)                       ; past the whole form
+ (buffer-point-set! b 0 1)                        ; inside the outer list, on "a"
+ (keys! ed "C-M-f")
+ (check-equal? (col ed) 2)                        ; past the atom
+ (keys! ed "C-M-f")
+ (check-equal? (col ed) 8)                        ; past (b c), not into it
+ ;; A bracket inside a string does not help and does not hurt: the scanner sees
+ ;; the string as one form, so this stops after the closing quote.
+ (keys! ed "C-M-f")
+ (check-equal? (col ed) 13))
+
+(test-case
+ "C-M-b comes back to the opening bracket, not to the last atom inside it"
+ (define ed (new-ed "(a (b c) d)"))
+ (define b (editor-current-buffer ed))
+ (buffer-point-set! b 0 8)
+ (keys! ed "C-M-b")
+ (check-equal? (col ed) 3)                        ; the ( of (b c)
+ ;; Standing on a bracket, back means the atom before it, then the bracket that
+ ;; opens the list the atom is in.
+ (keys! ed "C-M-b")
+ (check-equal? (col ed) 1)
+ (keys! ed "C-M-b")
+ (check-equal? (col ed) 0)
+ ;; At the very beginning it stays put rather than going negative.
+ (keys! ed "C-M-b")
+ (check-equal? (col ed) 0))
+
+(test-case
+ "C-M-k kills the whole form, one undo step for all of it"
+ (define ed (new-ed "(a (b c)) tail"))
+ (keys! ed "C-M-k")
+ (check-equal? (text ed) " tail")
+ (run-command ed 'undo)
+ (check-equal? (text ed) "(a (b c)) tail"))
+
+(test-case
+ "C-M-u goes to the bracket that opens the list point is in"
+ (define ed (new-ed "(a (b (c)) d)"))
+ (define b (editor-current-buffer ed))
+ (buffer-point-set! b 0 7)
+ (keys! ed "C-M-u")
+ (check-equal? (col ed) 6)
+ (keys! ed "C-M-u")
+ (check-equal? (col ed) 3)
+ ;; At top level there is nothing to go up to, and it says so.
+ (buffer-point-set! b 0 0)
+ (run-command ed 'backward-up-list)
+ (check-equal? (editor-last-message ed) "Not inside a list")
+ (check-equal? (col ed) 0))
+
+
 
 
 
