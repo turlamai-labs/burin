@@ -8,6 +8,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/) and
 
 ### Added
 
+- Comments: `M-;` comments the region or the line point is on, and takes it back
+  when everything in it is already commented. The marker goes where the code
+  starts, so a commented block keeps its shape; blank lines get nothing. The
+  marker is the language's own (`;`, `#`, `//`) from the colouring table, and a
+  language with no line comments says so instead of inventing one. `M-x
+  comment-region` and `M-x uncomment-region` are the same thing without the
+  toggle.
 - Indentation for Racket and Lisp buffers: TAB reindents the line instead of
   typing spaces, `C-j` breaks the line and indents the new one, and
   `M-x indent-region` / `M-x indent-buffer` do a range. The answer is the depth

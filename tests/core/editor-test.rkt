@@ -1236,6 +1236,57 @@
  (keys! ed "i" "tab" "escape")
  (check-equal? (text ed) "    "))
 
+;; ---- commenting ----
+
+(define (open-text name text)
+  (define dir (make-temporary-file "burin-comment-~a" 'directory))
+  (define file (build-path dir name))
+  (call-with-output-file file #:exists 'truncate (lambda (out) (display text out)))
+  (define ed (new-ed ""))
+  (editor-open-file! ed file)
+  ed)
+
+(test-case
+ "M-; comments the line where its code starts, and M-; again takes it back"
+ (define ed (open-text "code.rkt" "(define (f x)\n  (g x))\n"))
+ (editor-goto-position! ed 1 0)
+ (keys! ed "M-;")
+ (check-equal? (text ed) "(define (f x)\n  ; (g x))\n")
+ ;; The cursor moved with the line, so the same key still applies to it.
+ (keys! ed "M-;")
+ (check-equal? (text ed) "(define (f x)\n  (g x))\n"))
+
+(test-case
+ "M-; over a region comments every line with code and leaves blank ones alone"
+ (define ed (open-text "code.rkt" "(define (f x)\n\n  (g x))\n"))
+ (mark-region! ed (cons 0 0) (cons 2 1))
+ (keys! ed "M-;")
+ (check-equal? (text ed) "; (define (f x)\n\n  ; (g x))\n")
+ ;; One undo step for the whole region.
+ (run-command ed 'undo)
+ (check-equal? (text ed) "(define (f x)\n\n  (g x))\n"))
+
+(test-case
+ "the marker is the one the language already colours with"
+ (define ed (open-text "script.py" "x = 1\n"))
+ (keys! ed "M-;")
+ (check-equal? (text ed) "# x = 1\n"))
+
+(test-case
+ "a buffer with no comment syntax says so instead of inventing one"
+ (define ed (open-text "notes.txt" "plain\n"))
+ (run-command ed 'comment-region)
+ (check-equal? (editor-last-message ed) "No comment syntax for this language")
+ (check-equal? (text ed) "plain\n"))
+
+(test-case
+ "uncomment-region takes the marker and the space after it"
+ (define ed (open-text "code.rkt" "; (a)\n;  (b)\n"))
+ (mark-region! ed (cons 0 0) (cons 1 1))
+ (run-command ed 'uncomment-region)
+ (check-equal? (text ed) "(a)\n (b)\n"))
+
+
 
 
 
