@@ -58,7 +58,8 @@
          "session.rkt"
          "state.rkt"
          "terminal.rkt"
-         "tree.rkt")
+         "tree.rkt"
+         "outline.rkt")
 
 (define (buf ed) (editor-current-buffer ed))
 
@@ -775,7 +776,10 @@
        (editor-echo ed echoed)]))
   (cond
     [search
-     (define path (build-path root (cadr search)))
+     (define named (string->path (cadr search)))
+     ;; A panel may name a file by a path from anywhere, so an absolute one is
+     ;; taken as given instead of being joined onto the root.
+     (define path (if (absolute-path? named) named (build-path root named)))
      (editor-open-file! ed path)
      (editor-goto-position! ed (sub1 (string->number (caddr search))) 0)
      (editor-ensure-visible! ed)
@@ -964,6 +968,48 @@
      (define what (if (cadr row) (format "~a and everything in it" (car row)) (car row)))
      (tree-prompt ed (format "Delete ~a? Type yes: " what) ""
                   (lambda (ed text) (tree-delete-handler ed root row text)))]))
+
+(define (outline-label root path)
+  ;; A path that is inside the project is shown relative to it, the way the tree
+  ;; shows it; one that is not is shown whole, because a short label that does
+  ;; not resolve is worse than a long one that does.
+  (define rel (tree-relative root path))
+  (if (string-prefix? rel "..")
+      (path->string (path->complete-path path))
+      rel))
+
+(define (outline-line label row)
+  (define-values (line kind name) (apply values row))
+  (if label (format "~a:~a: ~a ~a" label line kind name) (format "  ~a ~a" line name)))
+
+(define-command outline (ed arg) "List what the current buffer defines."
+  ;; The list is "path:line: kind name", which is the shape `open-at-point`
+  ;; already knows how to follow, so a definition is one command away.
+  (define b (buf ed))
+  (define path (buffer-path b))
+  (define root (project-root))
+  (define label (and path (outline-label root path)))
+  (define rows (outline-rows (buffer-text b)))
+  (define text (if (null? rows)
+                   (format "No definitions in ~a" (buffer-name b))
+                   (string-join (for/list ([r (in-list rows)]) (outline-line label r)) "\n")))
+  (editor-option-set! ed 'search-root (or (and path (if (string-prefix? (tree-relative root path) "..")
+                                                        (path-only (path->complete-path path))
+                                                        root))
+                                          root))
+  (define existing (findf (lambda (w) (string=? (buffer-name (window-buffer w)) "*Outline*"))
+                          (editor-windows ed)))
+  (cond
+    [existing
+     (define prev (editor-cur-window ed))
+     (set-editor-cur-window! ed existing)
+     (editor-show-buffer! ed "*Outline*" text)
+     (set-editor-cur-window! ed prev)]
+    [else
+     (when (= (length (editor-windows ed)) 1) (editor-split-window! ed 'h))
+     (editor-show-buffer! ed "*Outline*" text)
+     (editor-other-window! ed)])
+  (editor-echo ed (format "~a definition~a" (length rows) (if (= 1 (length rows)) "" "s"))))
 
 (define-command project-tree (ed arg) "Show the project's files in a pane."
   ;; The tree is a buffer of indented paths, so `open-at-point` on a line is how
@@ -1537,8 +1583,8 @@
     undo redo save-buffer write-file find-file switch-buffer kill-buffer quit-editor
     yank-pop git-status git-diff-buffer
     open-at-point revert-buffer list-buffers
-    project-tree recent-files
- tree-new-file tree-new-directory tree-rename tree-delete
+    project-tree recent-files outline
+    tree-new-file tree-new-directory tree-rename tree-delete
     panels show-panel refresh-panel
     compile shell-command
     terminal terminal-send racket-repl
@@ -1688,6 +1734,7 @@
      (set-editor-top! ed (max 0 (- (add1 line) text-h)))]
     [else (void)])
   ed)
+
 
 
 
