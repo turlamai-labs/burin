@@ -20,7 +20,8 @@
          apply-operator-to-range!
          range-text
          set-ex-command!
-         set-search-commands!)
+         set-search-commands!
+         set-tab-command!)
 
 (require racket/list
          racket/string
@@ -39,6 +40,11 @@
 (define (set-search-commands! forward backward)
   (search-command! forward)
   (search-backward-command! backward))
+
+;; TAB is installed by editor.rkt for the same reason: indentation needs the
+;; buffer, the option and the language, which this module does not own.
+(define tab-command! (make-parameter void))
+(define (set-tab-command! proc) (tab-command! proc))
 
 ;; Small string helpers: the exact set this module needs.
 (define (trim-right s) (regexp-replace* #rx"[ \t]+$" s ""))
@@ -463,7 +469,7 @@
        [else (void)])]
     [(eq? spec 'delete) (buffer-group-begin! b 'typing) (delete-char-at-point! ed)]
     [(eq? spec 'return) (insert-text! ed "\n")]
-    [(eq? spec 'tab) (insert-text! ed (make-string (editor-option-ref ed 'tab-width 4) #\space))]
+    [(eq? spec 'tab) ((tab-command!) ed)]
     [(eq? spec 'left) (when (> (buffer-point-col b) 0)
                         (buffer-point-set! b (buffer-point-line b) (sub1 (buffer-point-col b))))]
     [(eq? spec 'right) (define p (buffer-point b))

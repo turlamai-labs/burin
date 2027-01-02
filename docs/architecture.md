@@ -396,6 +396,28 @@ Two smaller decisions follow from what Emacs does, and are pinned by tests:
 `kill-sexp` skips blank space and comments first, so `C-M-k` on a line of its own
 takes the form below it, and the whole kill is one undo step.
 
+## Indentation: the depth the text is at
+
+TAB in a Racket buffer reindents the line instead of typing spaces, and the
+answer comes from `core/indent.rkt`, which looks at the text and nothing else.
+The depth is the number of brackets open at the line's first character, two
+spaces each — and two smaller rules that keep it from being annoying: a line
+that begins with a closing bracket counts one level out, because that bracket
+belongs to the form the line is leaving; and a line that begins inside a string
+or a block comment is not touched at all, because its indentation was a choice
+the author made inside a literal.
+
+Nothing about the neighbouring line's indentation is consulted, which is what
+makes the answer stable after a paste and cheap to test: the whole function is
+text in, number out. `C-j` (`newline-and-indent`) breaks the line and asks the
+same question for the new one, `M-x indent-region` and `M-x indent-buffer` walk
+lines as one undo step, and a buffer with no rules — a `.txt` file, a scratch
+buffer — keeps TAB's old meaning of four spaces.
+
+The language comes from the buffer's path through `language-for-path`, the same
+function the colouring uses, so a `.rkt` file indents and a `.c` file does not
+pretend to.
+
 ## Git and external tools
 
 `M-x git-status` and `M-x git-diff-buffer` shell out to `git` and show the

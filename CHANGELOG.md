@@ -8,6 +8,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/) and
 
 ### Added
 
+- Indentation for Racket and Lisp buffers: TAB reindents the line instead of
+  typing spaces, `C-j` breaks the line and indents the new one, and
+  `M-x indent-region` / `M-x indent-buffer` do a range. The answer is the depth
+  of open brackets at the line, two spaces each; a line starting with a closing
+  bracket is one level out, a line starting inside a string or a block comment
+  is left alone, and a `#;`-hidden form does not add a level. Buffers with no
+  rule (`.txt`, scratch) keep TAB's four spaces.
 - Balanced forms: `C-M-f` and `C-M-b` walk form by form, `C-M-k` kills one, and
   `C-M-u` goes to the bracket that opens the list point is in. A bracket counts
   only when the reader would count it — never inside a string, a `;` or `#| |#`

@@ -15,6 +15,9 @@
 (provide bracket-open?
          bracket-close?
          skip-blanks
+         skip-line-comment
+         skip-block-comment
+         skip-string
          sexp-forward
          sexp-backward
          enclosing-list-start
