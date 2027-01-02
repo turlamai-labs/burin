@@ -10,6 +10,7 @@
 (provide name-char?
          word-forward
          word-backward
+         capitalize-string
          split-lines
          join-lines)
 
@@ -50,6 +51,16 @@
   (define (take-word j)
     (if (and (> j 0) (name-char? (string-ref text (sub1 j)))) (take-word (sub1 j)) j))
   (take-word (skip (min start n))))
+
+;; ---- case ----
+
+(define (capitalize-string s)
+  ;; The first character up, the rest down: `foo-bar` becomes `Foo-bar`, which is
+  ;; what a capitalised word looks like in a language where a name is one token.
+  (cond
+    [(zero? (string-length s)) s]
+    [else (string-append (string-upcase (substring s 0 1))
+                         (string-downcase (substring s 1)))]))
 
 ;; ---- lines ----
 

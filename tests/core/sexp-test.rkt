@@ -11,6 +11,23 @@
 (define (bwd t i) (substring t (sexp-backward t i) i))
 
 (test-case
+ "a healthy file has no bracket problem, whatever the strings say"
+ (check-false (bracket-problem "(define (f x) (g \"(\" x))"))
+ (check-false (bracket-problem "(a ; )\n b)"))
+ (check-false (bracket-problem "(a #| ) |# b)"))
+ (check-false (bracket-problem "(write #\\( )"))
+ (check-false (bracket-problem "#;(hidden (x)) (kept)")))
+
+(test-case
+ "the first problem is the one reported, with its index"
+ (check-equal? (bracket-problem "(a) )") (list 'unmatched-close 4 #f))
+ (check-equal? (bracket-problem "(a) (b") (list 'unclosed 4 #f))
+ ;; A close of the wrong kind names the bracket it tried to close.
+ (check-equal? (bracket-problem "(a]") (list 'mismatched 2 0))
+ ;; Brackets of different kinds that do pair up are fine.
+ (check-false (bracket-problem "(a [b {c}])")))
+
+(test-case
  "a form runs to its matching bracket, and nesting is depth"
  (check-equal? (sexp-forward "(a (b c) d)" 0) 11)
  (check-equal? (sexp-forward "(a (b c) d)" 0) (string-length "(a (b c) d)"))

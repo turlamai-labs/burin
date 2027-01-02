@@ -8,6 +8,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/) and
 
 ### Added
 
+- Case on words: `M-u`, `M-l` and `M-c` capitalise, lowercase or capitalise the
+  first letter of the word after point, and act on the region when there is one.
+  The spaces between words are never case-changed, and point ends after the word
+  so the next press takes the next one.
+- Transposition: `C-t` swaps the two characters before point, `M-t` swaps the
+  word before point with the one after, and `C-M-t` swaps the two balanced forms
+  around point. Each is one undo step and leaves point after the pair.
+- `M-x check-parens` reports the first bracket that does not add up — an unmatched
+  closer, a closer of the wrong kind, or an opener still open — with its line
+  number. Strings, comments, `#;`-hidden forms and `#\(` are not brackets.
 - Comments: `M-;` comments the region or the line point is on, and takes it back
   when everything in it is already commented. The marker goes where the code
   starts, so a commented block keeps its shape; blank lines get nothing. The

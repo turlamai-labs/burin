@@ -1297,3 +1297,84 @@
 
 
 
+
+;; ---- case on words, and transposing ----
+
+(test-case
+ "M-u and M-l act on the word after point and leave point after it"
+ (define ed (new-ed "foo bar"))
+ (keys! ed "M-u")
+ (check-equal? (text ed) "FOO bar")
+ (check-equal? (col ed) 3)
+ (keys! ed "M-l")
+ ;; Point is between the words, so M-l takes the next one: already lowercase.
+ (check-equal? (text ed) "FOO bar")
+ (check-equal? (col ed) 7))
+
+(test-case
+ "M-c capitalises one word, which is how a name gets typed"
+ (define ed (new-ed "foo-x foo-y"))
+ (keys! ed "M-c")
+ (check-equal? (text ed) "Foo-x foo-y")
+ (keys! ed "M-c")
+ (check-equal? (text ed) "Foo-x Foo-y"))
+
+(test-case
+ "with a region the case commands take the region instead"
+ (define ed (new-ed "(a) (b)"))
+ (mark-region! ed (cons 0 0) (cons 0 7))
+ (keys! ed "M-u")
+ (check-equal? (text ed) "(A) (B)")
+ (run-command ed 'undo)
+ (check-equal? (text ed) "(a) (b)"))
+
+(test-case
+ "C-t swaps the two characters before point, and moves past them"
+ (define ed (new-ed "ab"))
+ (editor-goto-position! ed 0 1)
+ (keys! ed "C-t")
+ (check-equal? (text ed) "ba")
+ (check-equal? (col ed) 2)
+ ;; At the start of the line the first two swap; on an empty line nothing happens.
+ (define ed2 (new-ed "xy"))
+ (keys! ed2 "C-t")
+ (check-equal? (text ed2) "yx")
+ (define ed3 (new-ed ""))
+ (run-command ed3 'transpose-chars)
+ (check-equal? (text ed3) ""))
+
+(test-case
+ "M-t swaps the word before point with the one after it"
+ (define ed (new-ed "one two"))
+ (editor-goto-position! ed 0 3)
+ (keys! ed "M-t")
+ (check-equal? (text ed) "two one")
+ ;; With only one word there is nothing to swap, and it says so.
+ (define ed2 (new-ed "solo"))
+ (keys! ed2 "M-t")
+ (check-equal? (text ed2) "solo")
+ (check-equal? (editor-last-message ed2) "Nothing to transpose"))
+
+(test-case
+ "C-M-t swaps the two forms around point, brackets and all"
+ (define ed (new-ed "(a b) (c d)"))
+ (editor-goto-position! ed 0 6)                    ; just after the first form
+ (keys! ed "C-M-t")
+ (check-equal? (text ed) "(c d) (a b)")
+ (run-command ed 'undo)
+ (check-equal? (text ed) "(a b) (c d)"))
+
+(test-case
+ "check-parens names the first bracket that does not add up"
+ (define ed (new-ed "(define (f x)\n  (g x))\n"))
+ (run-command ed 'check-parens)
+ (check-equal? (editor-last-message ed) "Brackets are balanced")
+ (define ed2 (new-ed "(a (b)\n"))
+ (run-command ed2 'check-parens)
+ (check-equal? (editor-last-message ed2) "Unclosed ( at line 1")
+ (define ed3 (new-ed "(a)\n)\n"))
+ (run-command ed3 'check-parens)
+ (check-equal? (editor-last-message ed3) "Unmatched ) at line 2")
+ (define ed4 (new-ed "(a]\n"))
+ (run-command ed4 'check-parens)
+ (check-equal? (editor-last-message ed4) "Mismatched ] at line 1"))
