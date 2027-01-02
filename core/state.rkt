@@ -46,7 +46,8 @@
 
 (require racket/list
          "buffer.rkt"
-         "keymap.rkt")
+         "keymap.rkt"
+         "modes.rkt")
 
 ;; ---- modal state ----
 
@@ -418,11 +419,17 @@
 ;; ---- keymaps ----
 
 (define (editor-keymaps ed)
-  ;; In order of precedence: current minor modes, major mode, global.
+  ;; In order of precedence: transient layers, active minor modes, the major
+  ;; mode, the global map. First one with something to say wins, so a minor
+  ;; mode can add a key without taking one away.
   (define buf (editor-cur ed))
   (define major (hash-ref (editor-options ed) 'major-keymap #f))
-  (define minors (hash-ref (editor-options ed) 'minor-keymaps '()))
-  (append minors (if major (list major) '())))
+  (define transient (hash-ref (editor-options ed) 'minor-keymaps '()))
+  (define minor
+    (for/list ([m (in-list (hash-ref (editor-options ed) 'active-minor-modes '()))]
+               #:when (and (minor-mode? m) (minor-mode-keymap m)))
+      (minor-mode-keymap m)))
+  (append transient minor (if major (list major) '())))
 
 (define (editor-clear-pending! ed)
   (set-editor-keys! ed '()))

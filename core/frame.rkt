@@ -22,6 +22,7 @@
          run->jsexpr)
 
 (require racket/list
+         racket/string
          racket/vector
          "buffer.rkt"
          "highlight.rkt"
@@ -192,6 +193,13 @@
   (define name (buffer-display-name* b))
   (define mode (let ([m (editor-option-ref ed 'major-mode #f)])
                  (if m (major-mode-label* m) "Fundamental")))
+  ;; What is on beside the major mode: a minor mode that is on says so, because
+  ;; a key that suddenly means something else has to be visible.
+  (define lighters
+    (for/list ([m (in-list (editor-option-ref ed 'active-minor-modes '()))]
+               #:when (minor-mode-lighter m))
+      (minor-mode-lighter m)))
+  (define mode+ (if (null? lighters) mode (string-append mode " " (string-join lighters " "))))
   (define mod (if (buffer-modified? b) " *" " -"))
   ;; A narrowed buffer says so, because a reader who cannot see the rest of the
   ;; file needs to know why.
@@ -200,7 +208,7 @@
   ;; With several panes the active one is marked, because the cursor alone is
   ;; not enough when two panes show the same file.
   (define mark (if (eq? (length (editor-windows ed)) 1) " " (if active? "* " "  ")))
-  (define status (string-append mark name "  " mode mod narrow " " (if (buffer-path b) (path->string (buffer-path b)) "[no file]") pos))
+  (define status (string-append mark name "  " mode+ mod narrow " " (if (buffer-path b) (path->string (buffer-path b)) "[no file]") pos))
   (define my (- (+ y h) 1))
   (screen-put-text! s my x status 'mode-line)
   (for ([cx (in-range (+ x (string-length status)) (+ x w))])

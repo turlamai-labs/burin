@@ -209,6 +209,21 @@ a failed build. The places go into the same `search-matches` list the project
 search fills, so the editor has one error list and one key to walk it, whoever
 produced it — and the jump message names the file and line it moved to.
 
+## Modes, and the switches beside them
+
+A major mode names a language: its label, its keymap, the extensions it claims,
+its comment syntax. A minor mode is the other half — a switch, off until someone
+turns it on, that can be on beside any major mode. `core/modes.rkt` holds both
+registries; the editor holds only which minor modes are on, as an option, so a
+buffer's modes are part of its state and a switch survives a buffer switch.
+
+The two contribute keymaps by the same rule: `editor-keymaps` appends the
+transient layers (query-replace), then the active minor modes' keymaps, then the
+major mode's, and the first keymap with something to say wins. A minor mode can
+therefore add a key without taking one away. The mode line shows each active
+minor mode's lighter, because a key that suddenly means something else has to be
+visible on screen.
+
 ## Panels from plugins
 A plugin does not draw; it registers a renderer with `(hash-ref ctx 'slot)` and
 the editor decides where text goes. `M-x show-panel <name>` renders into

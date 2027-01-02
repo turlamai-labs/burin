@@ -52,6 +52,8 @@ from the editor's internals, and does not `require` any `core/` module.
 | `register` | `(point id value)` — the only way in. |
 | `command` | `(name proc documentation)` → a `command` struct owned by this plugin. |
 | `mode` | `(name label extensions)` → a `major-mode`. |
+| `minor-mode` | `(name label [keymap])` → a `minor-mode`, off until the user turns it on. |
+| `keymap` | `(name bindings)` → a keymap; a spec may be `"C-c w"` or a list of specs. |
 | `echo` | `(ed text)` — the echo area, the only output a plugin gets today. |
 | `slot` | `(name renderer)` — paint a panel; see `ui-slot` below. |
 | `hook` | `(name proc)` — run `proc` when the editor fires that hook; see `Hooks` below. |
@@ -87,6 +89,7 @@ refused rather than half-loaded.
 | `command` | 1 | a `command` struct; goes live in the command table at once |
 | `keymap` | 1 | a named `keymap`, bindable from settings |
 | `mode` | 1 | a `major-mode`, registered for its file extensions |
+| `minor-mode` | 1 | a `minor-mode`: a switch the user turns on, with its keymap and lighter |
 | `hook` | 1 | `(register 'hook 'hook-name procedure)` — the function run when the editor fires that name |
 | `ui-slot` | 1 | `(cons slot-symbol renderer)`, text for a panel |
 | `service` | 1 | `(cons service-symbol handler)`, long-running work |
@@ -122,6 +125,31 @@ requires no `core/` module and knows nothing about windows.
 Two properties are deliberate: a plugin that never draws costs nothing until its
 slot is asked for, and a slot lives in the same registry as every other
 extension, so `reset-plugins!` forgets it with the rest.
+
+### Minor modes: the switch a feature usually is
+
+Most of what a plugin adds is not a language but a switch: something you turn on
+in a buffer, which brings a key and says so on the mode line. That is a minor
+mode. It is off until someone turns it on, it can be on beside any major mode,
+and the editor only remembers which ones are on — the keymap comes from the mode
+itself, consulted before the major mode's.
+
+```racket
+(define (activate ctx)
+  ((hash-ref ctx 'register) 'command 'word-count
+   ((hash-ref ctx 'command) 'word-count (lambda (ed arg) ...) "Count the words."))
+  ((hash-ref ctx 'minor-mode) 'word-count-mode "Word count"
+   ((hash-ref ctx 'keymap) "word-count-mode" (list (cons "C-c w" 'word-count)))))
+```
+
+`M-x toggle-minor-mode` completes against the mode names and turns one on or off;
+`M-x minor-modes` lists them, marking the ones that are on. `plugins/word-count`
+is the worked example: a command, a mode, and the key that comes with it — three
+extensions, no `core/` module required.
+
+A minor mode's keymap is consulted before the major mode's, so a plugin can add a
+key without taking one away; the mode's label is what the mode line shows while it
+is on.
 
 ### Hooks: the editor fires, the plugin answers
 

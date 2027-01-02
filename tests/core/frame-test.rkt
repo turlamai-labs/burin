@@ -7,6 +7,7 @@
          "../../core/buffer.rkt"
          "../../core/editor.rkt"
          "../../core/frame.rkt"
+         "../../core/modes.rkt"
          "../../core/state.rkt")
 
 (define (new-ed [text ""] [w 40] [h 8])
@@ -112,3 +113,16 @@
  (check-equal? (string-trim (row-text s 2)) "~")
  (check-true (string-contains? (row-text s 6) "Narrow")))
 
+(test-case
+ "the mode line names the minor modes that are on"
+ ;; A minor mode is off until someone turns it on, so the mode line is where the
+ ;; switch has to be visible: a key that suddenly means something else needs a
+ ;; word on screen.
+ (register-minor-mode! (minor-mode 'frame-lighter-test "Frame lighter" #f "FL"))
+ (define ed (new-ed "x"))
+ (check-false (string-contains? (row-text (render-screen ed) 6) "FL"))
+ (editor-toggle-minor-mode! ed 'frame-lighter-test)
+ (check-equal? (editor-last-message ed) "Frame lighter on")
+ (check-true (string-contains? (row-text (render-screen ed) 6) "FL"))
+ (editor-toggle-minor-mode! ed 'frame-lighter-test)
+ (check-false (string-contains? (row-text (render-screen ed) 6) "FL")))

@@ -7,6 +7,8 @@
          racket/runtime-path
          racket/string
          "../../core/commands.rkt"
+         "../../core/keymap.rkt"
+         "../../core/modes.rkt"
          "../../core/plugin.rkt"
          "../../core/state.rkt"
          "../../core/buffer.rkt")
@@ -324,3 +326,32 @@
  (parameterize ([plugin-services services])
    (plugin-run-hook! (make-editor (make-buffer "")) 'after-save (make-buffer "")))
  (check-equal? (log) '()))
+
+;; ---- minor modes ----
+;;
+;; A minor mode is the plugin shape most features take: a switch, a key it brings
+;; with it, and a word in the mode line. It arrives through the context like
+;; everything else, and its keymap is built from the context too, so a plugin
+;; still requires no core module.
+
+(test-case
+ "a plugin offers a minor mode, with a keymap built from the context"
+ (fresh!)
+ (register-plugin!
+  (manifest-from-info
+   (hasheq 'name "minor"
+           'version "0.1"
+           'api 1
+           'permissions '()
+           'extensions '((command . fixture-beep) (minor-mode . fixture-mode))
+           'entry (build-path here "plugin-minor.rkt"))))
+ (plugin-activate! "minor")
+ (define m (find-minor-mode 'fixture-mode))
+ (check-true (minor-mode? m))
+ (check-equal? (minor-mode-label m) "Fixture")
+ (check-equal? (minor-mode-lighter m) "Fixture")
+ ;; The key spec was written as one string and is a two-key sequence of symbols.
+ (check-equal? (keymap-lookup (minor-mode-keymap m) '(C-c f)) 'fixture-beep)
+ (check-equal? (extension-ref 'minor-mode 'fixture-mode) m)
+ ;; The mode registry is global, like the command table: it is what M-x offers.
+ (check-true (for/or ([x (in-list (all-minor-modes))]) (eq? (minor-mode-name x) 'fixture-mode))))

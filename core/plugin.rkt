@@ -54,6 +54,7 @@
          racket/string
          "buffer.rkt"
          "commands.rkt"
+         "keymap.rkt"
          "modes.rkt"
          "state.rkt")
 
@@ -70,6 +71,7 @@
   (hasheq 'command 1       ; (command ...) in the shared command table
           'keymap 1        ; (keymap ...) bound as a named keymap
           'mode 1          ; (major-mode ...) registered for file extensions
+          'minor-mode 1    ; (minor-mode ...) a switch the user turns on
           'hook 1          ; (cons hook-symbol procedure)
           'ui-slot 1       ; (cons slot-symbol renderer)
           'service 1))     ; (cons service-symbol handler)
@@ -95,6 +97,7 @@
   (case point
     [(command) (register-command! value)]
     [(mode) (register-major-mode! value)]
+    [(minor-mode) (register-minor-mode! value)]
     [(hook) (plugin-hook-add! owner id value)]
     [else (void)])
   value)
@@ -384,6 +387,27 @@
                      (command name proc documentation (manifest-name m)))
           'mode (lambda (name label extensions)
                   (major-mode name label #f extensions #f))
+          ;; A minor mode is a switch the user turns on, so a plugin offers the
+          ;; switch and, optionally, the keymap that comes with it. The keymap is
+          ;; built here rather than required from core/: the whole point of the
+          ;; context is that a plugin needs nothing else.
+          'minor-mode (lambda (name label [keymap #f])
+                        (register-minor-mode! (minor-mode name label keymap label)))
+          'keymap (lambda (name bindings)
+                    ;; A key spec may be written as one string ("C-c w") or as a
+                    ;; list of specs; both mean the same sequence. Specs are
+                    ;; symbols everywhere else in the editor, so this is where the
+                    ;; friendlier spelling is turned into one.
+                    (define (spec k)
+                      (define parts (cond [(string? k) (string-split k)]
+                                          [(list? k) k]
+                                          [else (list k)]))
+                      (for/list ([p (in-list parts)])
+                        (cond [(string? p) (string->symbol p)]
+                              [(number? p) (string->symbol (number->string p))]
+                              [else p])))
+                    (make-keymap name (for/list ([b (in-list bindings)])
+                                        (cons (spec (car b)) (cdr b)))))
           'slot (lambda (name renderer)
                   (plugin-register-slot! (manifest-name m) name renderer))
           'hook (lambda (name proc)

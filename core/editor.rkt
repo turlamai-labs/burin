@@ -24,6 +24,9 @@
          editor-pending-keys
          editor-run-hook!
          editor-fire-hook!
+         editor-active-minor-modes
+         editor-minor-mode-on?
+         editor-toggle-minor-mode!
          editor-ensure-visible!
          editor-poll-terminal!
          editor-terminal-live?
@@ -1633,6 +1636,63 @@
     [m (editor-draw-panel! ed (string->symbol (cadr m)))]
     [else (editor-echo ed "This buffer is not a panel")]))
 
+;; ---- minor modes ----
+;;
+;; A minor mode is on per buffer, beside whatever major mode the file chose, and
+;; the only thing the editor has to do about it is remember which ones are on:
+;; the keymap comes from the mode itself, through editor-keymaps.
+
+(define (editor-active-minor-modes ed) (editor-option-ref ed 'active-minor-modes '()))
+
+(define (editor-minor-mode-on? ed name)
+  (and (for/or ([m (in-list (editor-active-minor-modes ed))])
+         (eq? (minor-mode-name m) name))
+       #t))
+
+(define (editor-set-minor-mode! ed name on?)
+  ;; Idempotent: turning on one that is on, or off one that is off, is a no-op
+  ;; with a message, because that is what a keypress should do.
+  (define m (find-minor-mode name))
+  (cond
+    [(not m)
+     (editor-echo ed (format "No minor mode called ~a" name))
+     #f]
+    [else
+     (define active (editor-active-minor-modes ed))
+     (editor-option-set! ed 'active-minor-modes
+                         (if on?
+                             (if (editor-minor-mode-on? ed name)
+                                 active
+                                 (append active (list m)))
+                             (filter (lambda (x) (not (eq? (minor-mode-name x) name))) active)))
+     (editor-echo ed (format "~a ~a" (minor-mode-label m) (if on? "on" "off")))
+     on?]))
+
+(define (editor-toggle-minor-mode! ed name)
+  (editor-set-minor-mode! ed name (not (editor-minor-mode-on? ed name))))
+
+(define-command toggle-minor-mode (ed arg) "Turn a minor mode on or off."
+  (cond
+    [(null? (all-minor-modes)) (editor-echo ed "No minor mode is on offer")]
+    [else
+     (editor-minibuffer-start!
+      ed "Minor mode: "
+      (lambda (ed text)
+        (unless (string=? text "")
+          (editor-toggle-minor-mode! ed (string->symbol text))))
+      'mode "")]))
+
+(define-command minor-modes (ed arg) "List the minor modes and which are on."
+  (define rows
+    (for/list ([m (in-list (all-minor-modes))])
+      (format "~a~a  ~a"
+              (if (editor-minor-mode-on? ed (minor-mode-name m)) "* " "  ")
+              (minor-mode-name m)
+              (minor-mode-label m))))
+  (editor-show-buffer! ed "*Minor modes*"
+                       (if (null? rows) "No minor mode is on offer" (string-join rows "\n")))
+  (editor-echo ed (format "~a minor mode~a" (length rows) (if (= 1 (length rows)) "" "s"))))
+
 (define-command recent-files (ed arg) "Show the files opened lately."
   (define paths (recent-load))
   (editor-show-buffer! ed "*Recent*"
@@ -2150,6 +2210,7 @@
     [(file) (path-candidates text)]
     [(ex) ex-command-names]
     [(panel) (map (lambda (s) (symbol->string (car s))) (plugin-slots))]
+    [(mode) (map (lambda (m) (symbol->string (minor-mode-name m))) (all-minor-modes))]
     [(compile shell) (editor-option-ref ed 'run-history '())]
     [else '()]))
 
@@ -2298,7 +2359,8 @@
     query-replace query-replace-yes query-replace-no query-replace-all query-replace-quit
     search-backward goto-line beginning-of-buffer end-of-buffer
     project-search next-error previous-error
-    plugin-list describe-plugin))
+    plugin-list describe-plugin
+    toggle-minor-mode minor-modes))
 
 ;; ---------------- ex commands ----------------
 
